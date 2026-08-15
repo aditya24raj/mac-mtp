@@ -1,0 +1,179 @@
+import Combine
+import FileProvider
+import Foundation
+import OSLog
+
+@MainActor
+final class DeviceDomainController: ObservableObject {
+    private static let legacyPixelIdentifier = NSFileProviderDomainIdentifier("com.macmtp.pixel")
+
+    let devices = FakeDeviceDescriptor.fixtures
+
+    @Published private(set) var statusMessage = "Preparing fake devices…"
+    @Published private(set) var registeredDeviceIDs: Set<String> = []
+    @Published private(set) var isWorking = false
+    @Published private(set) var errorMessage: String?
+
+    private static let logger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "com.macmtp.app",
+        category: "FileProviderDomain"
+    )
+
+    private var attemptedAutomaticRegistration = false
+
+    var hasRegisteredDevices: Bool {
+        !registeredDeviceIDs.isEmpty
+    }
+
+    private var fixtureNames: String {
+        devices.map(\.displayName).joined(separator: " and ")
+    }
+
+    func isRegistered(_ device: FakeDeviceDescriptor) -> Bool {
+        registeredDeviceIDs.contains(device.stableID)
+    }
+
+    func registerAutomatically() async {
+        guard !attemptedAutomaticRegistration else { return }
+        attemptedAutomaticRegistration = true
+        await connectAll()
+    }
+
+    func connectAll() async {
+        guard beginOperation(status: "Connecting fake devices…") else { return }
+        defer { isWorking = false }
+
+        do {
+            try await removeLegacyPixelDomainIfNeeded()
+            for device in devices {
+                try await addDomain(for: device)
+            }
+            try await refreshRegisteredDevices()
+            statusMessage = "\(fixtureNames) are registered."
+        } catch {
+            recordFailure("Could not connect all fake devices", error: error)
+        }
+    }
+
+    func setConnected(_ connected: Bool, for device: FakeDeviceDescriptor) async {
+        let action = connected ? "Connecting" : "Disconnecting"
+        guard beginOperation(status: "\(action) \(device.displayName)…") else { return }
+        defer { isWorking = false }
+
+        do {
+            if connected {
+                try await addDomain(for: device)
+            } else {
+                try await removeDomain(for: device)
+            }
+            try await refreshRegisteredDevices()
+            statusMessage = "\(device.displayName) is \(connected ? "connected" : "disconnected")."
+        } catch {
+            recordFailure("Could not \(connected ? "connect" : "disconnect") \(device.displayName)", error: error)
+        }
+    }
+
+    func removeAll() async {
+        guard beginOperation(status: "Removing fake devices…") else { return }
+        defer { isWorking = false }
+
+        do {
+            let removedCount = try await removeManagedDomains()
+            try await refreshRegisteredDevices()
+            statusMessage = removedCount == 0
+                ? "No fake devices are currently registered."
+                : "Removed \(removedCount) fake device domain\(removedCount == 1 ? "" : "s")."
+        } catch {
+            recordFailure("Could not remove fake devices", error: error)
+        }
+    }
+
+    func resetAll() async {
+        guard beginOperation(status: "Resetting fake devices…") else { return }
+        defer { isWorking = false }
+
+        do {
+            _ = try await removeManagedDomains()
+            for device in devices {
+                try await addDomain(for: device)
+            }
+            try await refreshRegisteredDevices()
+            statusMessage = "Reset \(fixtureNames)."
+        } catch {
+            recordFailure("Could not reset fake devices", error: error)
+        }
+    }
+
+    private func beginOperation(status: String) -> Bool {
+        guard !isWorking else { return false }
+        isWorking = true
+        errorMessage = nil
+        statusMessage = status
+        return true
+    }
+
+    private func addDomain(for device: FakeDeviceDescriptor) async throws {
+        let domain = Self.makeDomain(for: device)
+        Self.logger.info(
+            "Registering \(device.displayName, privacy: .public) as \(domain.identifier.rawValue, privacy: .public)"
+        )
+        // Re-adding the same stable identifier updates its display name and
+        // hidden state without creating a duplicate domain.
+        try await NSFileProviderManager.add(domain)
+    }
+
+    private func removeDomain(for device: FakeDeviceDescriptor) async throws {
+        let domains = try await NSFileProviderManager.domains()
+        for domain in domains where domain.identifier.rawValue == device.domainIdentifierRawValue {
+            _ = try await NSFileProviderManager.remove(domain, mode: .removeAll)
+            Self.logger.info("Removed domain for \(device.displayName, privacy: .public)")
+        }
+    }
+
+    private func removeLegacyPixelDomainIfNeeded() async throws {
+        let domains = try await NSFileProviderManager.domains()
+        for domain in domains where domain.identifier == Self.legacyPixelIdentifier {
+            _ = try await NSFileProviderManager.remove(domain, mode: .removeAll)
+            Self.logger.info("Removed the legacy single-device Pixel domain")
+        }
+    }
+
+    private func removeManagedDomains() async throws -> Int {
+        let domains = try await NSFileProviderManager.domains()
+        let managed = domains.filter {
+            $0.identifier == Self.legacyPixelIdentifier
+                || $0.identifier.rawValue.hasPrefix(FakeDeviceDescriptor.domainIdentifierPrefix)
+        }
+
+        for domain in managed {
+            _ = try await NSFileProviderManager.remove(domain, mode: .removeAll)
+        }
+        return managed.count
+    }
+
+    private func refreshRegisteredDevices() async throws {
+        let domains = try await NSFileProviderManager.domains()
+        registeredDeviceIDs = Set(domains.compactMap {
+            FakeDeviceDescriptor.matching(
+                domainIdentifierRawValue: $0.identifier.rawValue
+            )?.stableID
+        })
+    }
+
+    private func recordFailure(_ summary: String, error: Error) {
+        statusMessage = summary + "."
+        errorMessage = error.localizedDescription
+        Self.logger.error(
+            "\(summary, privacy: .public): \(error.localizedDescription, privacy: .public)"
+        )
+    }
+
+    private static func makeDomain(for device: FakeDeviceDescriptor) -> NSFileProviderDomain {
+        let domain = NSFileProviderDomain(
+            identifier: NSFileProviderDomainIdentifier(device.domainIdentifierRawValue),
+            displayName: device.displayName
+        )
+        domain.supportsSyncingTrash = false
+        return domain
+    }
+}
