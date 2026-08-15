@@ -17,8 +17,10 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
     private let bulkMetadata = MTPBulkMetadataSupport()
     private let thumbnailSupport = MTPThumbnailSupport()
     private let session: LibMTPDeviceSession
+    private let deviceID: String
 
     init(device: MTPDeviceDescriptor, metadataSnapshotURL: URL) {
+        deviceID = device.stableID
         session = LibMTPDeviceSession(device: device)
         cache = MTPMetadataCache(
             rootItems: device.storages.map {
@@ -95,28 +97,14 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         } else {
             let listingStart = DispatchTime.now()
             folderSnapshotCache.remove(for: itemID)
+            // A folder is only listable once its own ancestors have been listed
+            // in this session.
+            try await ensureAddressable(itemID)
+            let deviceID = self.deviceID
             handles = try await session.perform { handle in
-                let parentObjectID: UInt32 = switch itemID.kind {
-                case .storage: UInt32.max
-                case .object: itemID.numericID
-                }
-
-                var pointer: UnsafeMutablePointer<UInt32>?
-                let count = LIBMTP_Get_Children(
-                    handle,
-                    container.storageID,
-                    parentObjectID,
-                    &pointer
-                )
-                guard count >= 0 else {
-                    throw MTPBackendError.operationFailed(
-                        Self.errorDetail(from: handle)
-                            ?? "libmtp could not list child object identifiers."
-                    )
-                }
-                guard count > 0, let pointer else { return [] }
-                defer { free(pointer) }
-                return Array(UnsafeBufferPointer(start: pointer, count: Int(count)))
+                let handles = try Self.childHandles(of: container, handle: handle)
+                MTPDeviceHandleRegistry.shared.markListed(itemID, forDevice: deviceID)
+                return handles
             }
             childHandleCache.store(handles, for: itemID)
             Self.logger.info(
@@ -265,6 +253,74 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         return true
     }
 
+    /// Makes an object addressable in the current MTP session.
+    ///
+    /// This responder answers metadata, thumbnail, and content requests for an
+    /// object only after its parent folder has been listed in the session that
+    /// asks. Measured on a Pixel 6a: from a fresh session, listing the storage
+    /// root and then requesting a photo in DCIM/Camera fails on all three,
+    /// while walking root then DCIM then Camera makes all three succeed.
+    ///
+    /// The durable metadata snapshot is what makes this reachable — it answers
+    /// lookups without touching USB, so File Provider can ask to download a
+    /// file whose folder this process never listed, which is what happens after
+    /// a reconnect or an extension relaunch.
+    private func ensureAddressable(_ id: MTPItemID) async throws {
+        let ancestors = cachedAncestors(of: id)
+        guard !ancestors.isEmpty else { return }
+
+        let deviceID = self.deviceID
+        try await session.perform { handle in
+            for container in ancestors
+            where !MTPDeviceHandleRegistry.shared.hasListed(container.id, forDevice: deviceID) {
+                _ = try Self.childHandles(of: container, handle: handle)
+                MTPDeviceHandleRegistry.shared.markListed(container.id, forDevice: deviceID)
+            }
+        }
+    }
+
+    /// The chain of containers above `id`, storage root first.
+    private func cachedAncestors(of id: MTPItemID) -> [MTPItem] {
+        var ancestors: [MTPItem] = []
+        var cursor = cache.item(for: id)?.parentID
+
+        while let parentID = cursor {
+            guard let parent = cache.item(for: parentID) else { break }
+            ancestors.append(parent)
+            cursor = parent.parentID
+            // Storage roots have no parent, so this terminates; the guard also
+            // stops a corrupted snapshot from looping forever.
+            if ancestors.count > 64 { break }
+        }
+        return ancestors.reversed()
+    }
+
+    private static func childHandles(
+        of container: MTPItem,
+        handle: UnsafeMutablePointer<LIBMTP_mtpdevice_t>
+    ) throws -> [UInt32] {
+        let parentObjectID: UInt32 = switch container.id.kind {
+        case .storage: UInt32.max
+        case .object: container.id.numericID
+        }
+
+        var pointer: UnsafeMutablePointer<UInt32>?
+        let count = LIBMTP_Get_Children(
+            handle,
+            container.storageID,
+            parentObjectID,
+            &pointer
+        )
+        guard count >= 0 else {
+            throw MTPBackendError.operationFailed(
+                errorDetail(from: handle) ?? "libmtp could not list child object identifiers."
+            )
+        }
+        guard count > 0, let pointer else { return [] }
+        defer { free(pointer) }
+        return Array(UnsafeBufferPointer(start: pointer, count: Int(count)))
+    }
+
     private static func bulkChildren(
         from handle: UnsafeMutablePointer<LIBMTP_mtpdevice_t>,
         container: MTPItem,
@@ -307,6 +363,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
             throw MTPBackendError.itemNotFound(id)
         }
 
+        try await ensureAddressable(id)
         let item = try await session.perform { handle in
                 guard let file = LIBMTP_Get_Filemetadata(handle, id.numericID) else {
                     if let detail = Self.errorDetail(from: handle) {
@@ -336,6 +393,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
             withIntermediateDirectories: true
         )
 
+        try await ensureAddressable(id)
         do {
             try await session.perform { handle in
                     let result = destination.path.withCString { path in
@@ -383,6 +441,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
     func thumbnail(for id: MTPItemID) async throws -> Data? {
         guard id.kind == .object, thumbnailSupport.isEnabled else { return nil }
 
+        try await ensureAddressable(id)
         let data = try await session.perform { handle in
             var pointer: UnsafeMutablePointer<UInt8>?
             var size: UInt32 = 0
@@ -541,8 +600,20 @@ private final class MTPDeviceHandleRegistry: @unchecked Sendable {
     static let shared = MTPDeviceHandleRegistry()
 
     private var handlesByDeviceID: [String: UnsafeMutablePointer<LIBMTP_mtpdevice_t>] = [:]
+    /// Containers listed in this device's session. Tracked here rather than on
+    /// the backend because it describes responder state tied to the handle,
+    /// which outlives any one extension instance.
+    private var listedContainersByDeviceID: [String: Set<MTPItemID>] = [:]
 
     private init() {}
+
+    func hasListed(_ container: MTPItemID, forDevice deviceID: String) -> Bool {
+        listedContainersByDeviceID[deviceID]?.contains(container) ?? false
+    }
+
+    func markListed(_ container: MTPItemID, forDevice deviceID: String) {
+        listedContainersByDeviceID[deviceID, default: []].insert(container)
+    }
 
     /// Must be called on the USB executor queue, which serializes all access.
     func handle(
@@ -553,6 +624,7 @@ private final class MTPDeviceHandleRegistry: @unchecked Sendable {
         }
         let handle = try LibMTPBackend.openDevice(matching: device)
         handlesByDeviceID[device.stableID] = handle
+        listedContainersByDeviceID[device.stableID] = []
         warmUp(handle, device: device)
         return handle
     }
@@ -573,6 +645,9 @@ private final class MTPDeviceHandleRegistry: @unchecked Sendable {
             )
             if count > 0, let handles {
                 free(handles)
+            }
+            if count >= 0 {
+                markListed(MTPItemID(storageID: storage.id), forDevice: device.stableID)
             }
             LIBMTP_Clear_Errorstack(handle)
         }
