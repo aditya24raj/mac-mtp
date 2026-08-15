@@ -119,6 +119,20 @@ struct FakeMTPBackend: MTPBackend, Sendable {
         rootItemIDs.compactMap { itemsByID[$0] }
     }
 
+    func workingSetItems() async throws -> [MTPItem] {
+        var result: [MTPItem] = []
+        var pending = rootItemIDs
+        var index = 0
+        while index < pending.count {
+            let id = pending[index]
+            index += 1
+            guard let item = itemsByID[id] else { continue }
+            result.append(item)
+            pending.append(contentsOf: childItemIDsByParent[id] ?? [])
+        }
+        return result
+    }
+
     func children(of itemID: MTPItemID) async throws -> [MTPItem] {
         let container = try itemValue(for: itemID)
         guard container.kind.isContainer else {

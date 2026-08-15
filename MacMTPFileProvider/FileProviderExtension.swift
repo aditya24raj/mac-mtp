@@ -10,19 +10,47 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
     required init(domain: NSFileProviderDomain) {
         self.domain = domain
         manager = NSFileProviderManager(for: domain)
-        let device = FakeDeviceDescriptor.matching(
-            domainIdentifierRawValue: domain.identifier.rawValue
-        ) ?? .pixel
-        backend = FakeMTPBackend(device: device)
+        let domainIdentifier = domain.identifier.rawValue
+        let backendDescription: String
+
+        if let fakeDevice = FakeDeviceDescriptor.matching(
+            domainIdentifierRawValue: domainIdentifier
+        ) {
+            backend = FakeMTPBackend(device: fakeDevice)
+            backendDescription = "fake device \(fakeDevice.displayName)"
+        } else if MTPDeviceDescriptor.matches(domainIdentifierRawValue: domainIdentifier) {
+            do {
+                let registry = try MTPDeviceRegistry.live()
+                if let realDevice = try registry.device(forDomainIdentifier: domainIdentifier) {
+                    backend = LibMTPBackend(
+                        device: realDevice,
+                        metadataSnapshotURL: registry.metadataSnapshotURL(for: realDevice)
+                    )
+                    backendDescription = "real device \(realDevice.displayName)"
+                } else {
+                    backend = UnavailableMTPBackend(
+                        detail: "No saved descriptor matches this File Provider domain."
+                    )
+                    backendDescription = "missing real-device descriptor"
+                }
+            } catch {
+                backend = UnavailableMTPBackend(detail: error.localizedDescription)
+                backendDescription = "unavailable real-device registry"
+            }
+        } else {
+            backend = UnavailableMTPBackend(detail: "This File Provider domain is unknown.")
+            backendDescription = "unknown domain"
+        }
         super.init()
 
         ProviderLog.lifecycle.info(
-            "Initialized extension for \(device.displayName, privacy: .public), domain \(domain.identifier.rawValue, privacy: .public)"
+            "Initialized \(backendDescription, privacy: .public), domain \(domain.identifier.rawValue, privacy: .public)"
         )
     }
 
     func invalidate() {
         taskRegistry.invalidate()
+        backend.invalidate()
         ProviderLog.lifecycle.info(
             "Invalidating extension for domain \(self.domain.identifier.rawValue, privacy: .public)"
         )
@@ -186,7 +214,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
             false,
             FileProviderSupport.cannotSynchronize(
                 itemTemplate.itemIdentifier,
-                description: "Creating items is disabled in the read-only Phase 1 prototype."
+                description: "Creating items is disabled in the read-only provider."
             )
         )
         return completedProgress()
@@ -213,7 +241,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
             false,
             FileProviderSupport.cannotSynchronize(
                 item.itemIdentifier,
-                description: "Modifying items is disabled in the read-only Phase 1 prototype."
+                description: "Modifying items is disabled in the read-only provider."
             )
         )
         return completedProgress()

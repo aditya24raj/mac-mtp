@@ -18,6 +18,25 @@ struct MTPItem: Codable, Hashable, Sendable {
     let name: String
     let kind: MTPItemKind
     let size: UInt64?
+    let modificationDate: Date?
+
+    init(
+        id: MTPItemID,
+        storageID: UInt32,
+        parentID: MTPItemID?,
+        name: String,
+        kind: MTPItemKind,
+        size: UInt64?,
+        modificationDate: Date? = nil
+    ) {
+        self.id = id
+        self.storageID = storageID
+        self.parentID = parentID
+        self.name = name
+        self.kind = kind
+        self.size = size
+        self.modificationDate = modificationDate
+    }
 
     var objectID: UInt32? {
         id.objectID

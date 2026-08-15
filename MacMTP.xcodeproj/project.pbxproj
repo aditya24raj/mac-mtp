@@ -12,9 +12,17 @@
 		BA0000000000000000000003 /* DomainController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000003 /* DomainController.swift */; };
 		BA0000000000000000000004 /* FileProvider.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000001 /* FileProvider.framework */; };
 		BA0000000000000000000005 /* MacMTPFileProvider.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = P10000000000000000000002 /* MacMTPFileProvider.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		BA0000000000000000000006 /* LibMTPDeviceDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000005 /* LibMTPDeviceDiscovery.swift */; };
+		BA0000000000000000000007 /* MTPDeviceDiscoveryController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000006 /* MTPDeviceDiscoveryController.swift */; };
 		BS0000000000000000000001 /* FakeDeviceDescriptor.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000001 /* FakeDeviceDescriptor.swift */; };
 		BS0000000000000000000002 /* FakeDeviceDescriptor.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000001 /* FakeDeviceDescriptor.swift */; };
 		BS0000000000000000000003 /* FakeDeviceDescriptor.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000001 /* FakeDeviceDescriptor.swift */; };
+		BS0000000000000000000004 /* MTPDeviceDescriptor.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000002 /* MTPDeviceDescriptor.swift */; };
+		BS0000000000000000000005 /* MTPDeviceDescriptor.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000002 /* MTPDeviceDescriptor.swift */; };
+		BS0000000000000000000006 /* MTPDeviceDescriptor.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000002 /* MTPDeviceDescriptor.swift */; };
+		BS0000000000000000000007 /* MTPDeviceRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000003 /* MTPDeviceRegistry.swift */; };
+		BS0000000000000000000008 /* MTPDeviceRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000003 /* MTPDeviceRegistry.swift */; };
+		BS0000000000000000000009 /* MTPDeviceRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000003 /* MTPDeviceRegistry.swift */; };
 		BE0000000000000000000001 /* FileProviderExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000001 /* FileProviderExtension.swift */; };
 		BE0000000000000000000002 /* FileProviderEnumerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000002 /* FileProviderEnumerator.swift */; };
 		BE0000000000000000000003 /* FileProviderItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000003 /* FileProviderItem.swift */; };
@@ -28,6 +36,7 @@
 		BE0000000000000000000011 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000002 /* UniformTypeIdentifiers.framework */; };
 		BE0000000000000000000012 /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000003 /* CoreGraphics.framework */; };
 		BE0000000000000000000013 /* ImageIO.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000004 /* ImageIO.framework */; };
+		BE0000000000000000000014 /* LibMTPBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000015 /* LibMTPBackend.swift */; };
 		BT0000000000000000000001 /* FakeMTPBackendTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000001 /* FakeMTPBackendTests.swift */; };
 		BT0000000000000000000002 /* MTPItemID.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000011 /* MTPItemID.swift */; };
 		BT0000000000000000000003 /* MTPItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000012 /* MTPItem.swift */; };
@@ -43,6 +52,7 @@
 		BT0000000000000000000013 /* ProviderLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000005 /* ProviderLog.swift */; };
 		BT0000000000000000000014 /* FileProvider.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000001 /* FileProvider.framework */; };
 		BT0000000000000000000015 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000002 /* UniformTypeIdentifiers.framework */; };
+		BT0000000000000000000016 /* MTPDeviceDescriptorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000003 /* MTPDeviceDescriptorTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -74,8 +84,12 @@
 		A10000000000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		A10000000000000000000003 /* DomainController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DomainController.swift; sourceTree = "<group>"; };
 		A10000000000000000000004 /* MacMTPApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MacMTPApp.entitlements; sourceTree = "<group>"; };
+		A10000000000000000000005 /* LibMTPDeviceDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibMTPDeviceDiscovery.swift; sourceTree = "<group>"; };
+		A10000000000000000000006 /* MTPDeviceDiscoveryController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceDiscoveryController.swift; sourceTree = "<group>"; };
+		A10000000000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		C10000000000000000000001 /* Shared.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Shared.xcconfig; sourceTree = "<group>"; };
 		C10000000000000000000002 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		C10000000000000000000003 /* NativeDependencies.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = NativeDependencies.xcconfig; sourceTree = "<group>"; };
 		E10000000000000000000001 /* FileProviderExtension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileProviderExtension.swift; sourceTree = "<group>"; };
 		E10000000000000000000002 /* FileProviderEnumerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileProviderEnumerator.swift; sourceTree = "<group>"; };
 		E10000000000000000000003 /* FileProviderItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileProviderItem.swift; sourceTree = "<group>"; };
@@ -87,6 +101,7 @@
 		E10000000000000000000012 /* MTPItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPItem.swift; sourceTree = "<group>"; };
 		E10000000000000000000013 /* MTPBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPBackend.swift; sourceTree = "<group>"; };
 		E10000000000000000000014 /* FakeMTPBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeMTPBackend.swift; sourceTree = "<group>"; };
+		E10000000000000000000015 /* LibMTPBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibMTPBackend.swift; sourceTree = "<group>"; };
 		F10000000000000000000001 /* FileProvider.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = FileProvider.framework; path = System/Library/Frameworks/FileProvider.framework; sourceTree = SDKROOT; };
 		F10000000000000000000002 /* UniformTypeIdentifiers.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UniformTypeIdentifiers.framework; path = System/Library/Frameworks/UniformTypeIdentifiers.framework; sourceTree = SDKROOT; };
 		F10000000000000000000003 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
@@ -96,8 +111,13 @@
 		P10000000000000000000002 /* MacMTPFileProvider.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MacMTPFileProvider.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		P10000000000000000000003 /* MacMTPTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MacMTPTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		S10000000000000000000001 /* FakeDeviceDescriptor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeDeviceDescriptor.swift; sourceTree = "<group>"; };
+		S10000000000000000000002 /* MTPDeviceDescriptor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceDescriptor.swift; sourceTree = "<group>"; };
+		S10000000000000000000003 /* MTPDeviceRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceRegistry.swift; sourceTree = "<group>"; };
 		T10000000000000000000001 /* FakeMTPBackendTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeMTPBackendTests.swift; sourceTree = "<group>"; };
 		T10000000000000000000002 /* FileProviderAdapterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileProviderAdapterTests.swift; sourceTree = "<group>"; };
+		T10000000000000000000003 /* MTPDeviceDescriptorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceDescriptorTests.swift; sourceTree = "<group>"; };
+		NAT000000000000000000001 /* module.modulemap */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.module-map; path = module.modulemap; sourceTree = "<group>"; };
+		NAT000000000000000000002 /* shim.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = shim.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -138,6 +158,7 @@
 		G10000000000000000000000 = {
 			isa = PBXGroup;
 			children = (
+				G10000000000000000000009 /* CLibMTP */,
 				G10000000000000000000008 /* Shared */,
 				G10000000000000000000002 /* MacMTPApp */,
 				G10000000000000000000003 /* MacMTPFileProvider */,
@@ -164,6 +185,9 @@
 				A10000000000000000000001 /* MacMTPApp.swift */,
 				A10000000000000000000002 /* ContentView.swift */,
 				A10000000000000000000003 /* DomainController.swift */,
+				A10000000000000000000005 /* LibMTPDeviceDiscovery.swift */,
+				A10000000000000000000006 /* MTPDeviceDiscoveryController.swift */,
+				A10000000000000000000007 /* Info.plist */,
 				A10000000000000000000004 /* MacMTPApp.entitlements */,
 			);
 			path = MacMTPApp;
@@ -191,6 +215,7 @@
 				E10000000000000000000012 /* MTPItem.swift */,
 				E10000000000000000000013 /* MTPBackend.swift */,
 				E10000000000000000000014 /* FakeMTPBackend.swift */,
+				E10000000000000000000015 /* LibMTPBackend.swift */,
 			);
 			path = MTP;
 			sourceTree = "<group>";
@@ -200,6 +225,7 @@
 			children = (
 				T10000000000000000000001 /* FakeMTPBackendTests.swift */,
 				T10000000000000000000002 /* FileProviderAdapterTests.swift */,
+				T10000000000000000000003 /* MTPDeviceDescriptorTests.swift */,
 			);
 			path = MacMTPTests;
 			sourceTree = "<group>";
@@ -209,6 +235,7 @@
 			children = (
 				C10000000000000000000001 /* Shared.xcconfig */,
 				C10000000000000000000002 /* Signing.xcconfig */,
+				C10000000000000000000003 /* NativeDependencies.xcconfig */,
 			);
 			path = Config;
 			sourceTree = "<group>";
@@ -229,8 +256,19 @@
 			isa = PBXGroup;
 			children = (
 				S10000000000000000000001 /* FakeDeviceDescriptor.swift */,
+				S10000000000000000000002 /* MTPDeviceDescriptor.swift */,
+				S10000000000000000000003 /* MTPDeviceRegistry.swift */,
 			);
 			path = Shared;
+			sourceTree = "<group>";
+		};
+		G10000000000000000000009 /* CLibMTP */ = {
+			isa = PBXGroup;
+			children = (
+				NAT000000000000000000001 /* module.modulemap */,
+				NAT000000000000000000002 /* shim.h */,
+			);
+			path = Native/CLibMTP;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -363,9 +401,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				BS0000000000000000000001 /* FakeDeviceDescriptor.swift in Sources */,
+				BS0000000000000000000004 /* MTPDeviceDescriptor.swift in Sources */,
+				BS0000000000000000000007 /* MTPDeviceRegistry.swift in Sources */,
 				BA0000000000000000000001 /* MacMTPApp.swift in Sources */,
 				BA0000000000000000000002 /* ContentView.swift in Sources */,
 				BA0000000000000000000003 /* DomainController.swift in Sources */,
+				BA0000000000000000000006 /* LibMTPDeviceDiscovery.swift in Sources */,
+				BA0000000000000000000007 /* MTPDeviceDiscoveryController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -374,6 +416,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				BS0000000000000000000002 /* FakeDeviceDescriptor.swift in Sources */,
+				BS0000000000000000000006 /* MTPDeviceDescriptor.swift in Sources */,
+				BS0000000000000000000008 /* MTPDeviceRegistry.swift in Sources */,
 				BE0000000000000000000001 /* FileProviderExtension.swift in Sources */,
 				BE0000000000000000000002 /* FileProviderEnumerator.swift in Sources */,
 				BE0000000000000000000003 /* FileProviderItem.swift in Sources */,
@@ -383,6 +427,7 @@
 				BE0000000000000000000007 /* MTPItem.swift in Sources */,
 				BE0000000000000000000008 /* MTPBackend.swift in Sources */,
 				BE0000000000000000000009 /* FakeMTPBackend.swift in Sources */,
+				BE0000000000000000000014 /* LibMTPBackend.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -391,7 +436,10 @@
 			buildActionMask = 2147483647;
 			files = (
 				BS0000000000000000000003 /* FakeDeviceDescriptor.swift in Sources */,
+				BS0000000000000000000005 /* MTPDeviceDescriptor.swift in Sources */,
+				BS0000000000000000000009 /* MTPDeviceRegistry.swift in Sources */,
 				BT0000000000000000000001 /* FakeMTPBackendTests.swift in Sources */,
+				BT0000000000000000000016 /* MTPDeviceDescriptorTests.swift in Sources */,
 				BT0000000000000000000009 /* FileProviderAdapterTests.swift in Sources */,
 				BT0000000000000000000010 /* FileProviderEnumerator.swift in Sources */,
 				BT0000000000000000000011 /* FileProviderItem.swift in Sources */,
@@ -417,15 +465,15 @@
 /* Begin XCBuildConfiguration section */
 		AC1000000000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = C10000000000000000000003 /* NativeDependencies.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = MacMTPApp/MacMTPApp.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				DEVELOPMENT_TEAM = KT5TBCPR76;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "mac-mtp";
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = MacMTPApp/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -439,15 +487,15 @@
 		};
 		AC1000000000000000000002 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = C10000000000000000000003 /* NativeDependencies.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = MacMTPApp/MacMTPApp.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				DEVELOPMENT_TEAM = KT5TBCPR76;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "mac-mtp";
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = MacMTPApp/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -461,6 +509,7 @@
 		};
 		EC1000000000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = C10000000000000000000003 /* NativeDependencies.xcconfig */;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = MacMTPFileProvider/MacMTPFileProvider.entitlements;
@@ -484,6 +533,7 @@
 		};
 		EC1000000000000000000002 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = C10000000000000000000003 /* NativeDependencies.xcconfig */;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = MacMTPFileProvider/MacMTPFileProvider.entitlements;

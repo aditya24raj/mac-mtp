@@ -2,7 +2,7 @@
 import Foundation
 
 final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @unchecked Sendable {
-    private static let anchor = NSFileProviderSyncAnchor(Data("fake-tree-v1".utf8))
+    private static let anchor = NSFileProviderSyncAnchor(Data("metadata-snapshot-v1".utf8))
 
     private let containerIdentifier: NSFileProviderItemIdentifier
     private let backend: any MTPBackend
@@ -79,8 +79,8 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
         for observer: NSFileProviderChangeObserver,
         from anchor: NSFileProviderSyncAnchor
     ) {
-        // The fake backend is immutable. A stable anchor and an empty delta are
-        // therefore the complete change feed.
+        // Phase 2C is browse-driven. Metadata learned through folder enumeration
+        // is returned in the working set; there is not yet a background change feed.
         observer.finishEnumeratingChanges(upTo: Self.anchor, moreComing: false)
     }
 
@@ -100,7 +100,7 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
         }
 
         if containerIdentifier == .workingSet {
-            return try await allItems(from: backend)
+            return try await backend.workingSetItems()
         }
 
         // File Provider may keep an enumerator on a document as a change
@@ -116,22 +116,4 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
         return try await backend.children(of: itemID)
     }
 
-    private static func allItems(from backend: any MTPBackend) async throws -> [MTPItem] {
-        var result: [MTPItem] = []
-        var pending = try await backend.rootItems()
-        var index = 0
-
-        while index < pending.count {
-            try Task.checkCancellation()
-            let item = pending[index]
-            index += 1
-            result.append(item)
-
-            if item.kind.isContainer {
-                pending.append(contentsOf: try await backend.children(of: item.id))
-            }
-        }
-
-        return result
-    }
 }

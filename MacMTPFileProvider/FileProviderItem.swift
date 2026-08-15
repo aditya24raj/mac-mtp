@@ -46,9 +46,11 @@ final class FileProviderItem: NSObject, NSFileProviderItem, @unchecked Sendable 
 
     var itemVersion: NSFileProviderItemVersion {
         let identifier = itemIdentifier.rawValue
+        let size = model?.size ?? 0
+        let modified = model?.modificationDate?.timeIntervalSince1970 ?? 0
         return NSFileProviderItemVersion(
-            contentVersion: Data("fake-content-v1:\(identifier)".utf8),
-            metadataVersion: Data("fake-metadata-v1:\(identifier)".utf8)
+            contentVersion: Data("content-v1:\(identifier):\(size):\(modified)".utf8),
+            metadataVersion: Data("metadata-v1:\(identifier):\(size):\(modified)".utf8)
         )
     }
 
@@ -82,7 +84,7 @@ final class FileProviderItem: NSObject, NSFileProviderItem, @unchecked Sendable 
     }
 
     var contentModificationDate: Date? {
-        creationDate
+        model?.modificationDate ?? creationDate
     }
 
     var isUploaded: Bool {

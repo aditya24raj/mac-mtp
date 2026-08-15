@@ -124,6 +124,11 @@ enum FileProviderSupport {
                 return unsupported(backendError.localizedDescription)
             case .contentGenerationFailed:
                 break
+            case .deviceUnavailable, .operationFailed:
+                return cannotSynchronize(
+                    itemIdentifier,
+                    description: backendError.localizedDescription
+                )
             }
         }
 
