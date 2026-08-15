@@ -16,12 +16,16 @@ struct MacMTPApp: App {
                     discoveryController.startMonitoring()
                     await domainController.registerAutomatically()
                 }
-                .onChange(of: discoveryController.devices, initial: true) { _, devices in
+                .onChange(of: discoveryController.lastScanDate, initial: true) { _, _ in
+                    // Reconcile after every successful scan, even when the
+                    // resulting device list is unchanged. This retries a
+                    // domain removal that macOS may have temporarily rejected.
+                    let devices = discoveryController.devices
                     Task { await domainController.synchronizeRealDevices(devices) }
                 }
-                .onDisappear {
-                    discoveryController.stopMonitoring()
-                }
+                // Monitoring intentionally outlives this window. macOS keeps
+                // the app process running after its last window closes, and a
+                // later USB detach must still remove the Finder domain.
         }
     }
 }

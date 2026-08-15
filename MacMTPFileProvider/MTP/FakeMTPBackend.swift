@@ -146,7 +146,11 @@ struct FakeMTPBackend: MTPBackend, Sendable {
         try itemValue(for: id)
     }
 
-    func fetchContents(of id: MTPItemID, to destination: URL) async throws {
+    func fetchContents(
+        of id: MTPItemID,
+        to destination: URL,
+        progress: MTPTransferProgress?
+    ) async throws {
         let requestedItem = try itemValue(for: id)
         guard requestedItem.kind == .file, let contents = contentsByID[id] else {
             throw MTPBackendError.contentsUnavailable(id)
@@ -161,6 +165,19 @@ struct FakeMTPBackend: MTPBackend, Sendable {
             withIntermediateDirectories: true
         )
         try data.write(to: destination, options: .atomic)
+        progress?.report(sent: UInt64(data.count), total: UInt64(data.count))
+    }
+
+    func thumbnail(for id: MTPItemID) async throws -> Data? {
+        let requestedItem = try itemValue(for: id)
+        guard requestedItem.kind == .file,
+              case .data(let data)? = contentsByID[id],
+              data.starts(with: [0xff, 0xd8])
+        else {
+            // Matches a real device: only image objects carry a preview.
+            return nil
+        }
+        return data
     }
 
     private func itemValue(for id: MTPItemID) throws -> MTPItem {

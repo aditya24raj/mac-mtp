@@ -1,7 +1,9 @@
 @preconcurrency import FileProvider
 import Foundation
 
-final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, @unchecked Sendable {
+final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
+    NSFileProviderThumbnailing, @unchecked Sendable
+{
     private let domain: NSFileProviderDomain
     private let manager: NSFileProviderManager?
     private let backend: any MTPBackend
@@ -116,6 +118,8 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
         request: NSFileProviderRequest,
         completionHandler: @escaping (URL?, NSFileProviderItem?, (any Error)?) -> Void
     ) -> Progress {
+        // Byte counts replace this placeholder as soon as the transfer reports
+        // its first update, so Finder shows a real copy progress bar.
         let progress = Progress(totalUnitCount: 1)
 
         guard let itemID = MTPItemID(fileProviderIdentifier: itemIdentifier.rawValue) else {
@@ -144,10 +148,19 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
         let taskRegistry = self.taskRegistry
         ProviderLog.fetch.info("Fetching contents for \(itemIdentifier.rawValue, privacy: .public)")
 
+        let reportedProgress = UncheckedSendable(value: progress)
+        let transfer = MTPTransferProgress { sent, total in
+            let progress = reportedProgress.value
+            guard total > 0 else { return }
+            progress.totalUnitCount = Int64(total)
+            progress.completedUnitCount = Int64(min(sent, total))
+        }
+
         let task = Task {
             var destination: URL?
             defer {
-                progress.completedUnitCount = 1
+                progress.totalUnitCount = max(progress.totalUnitCount, 1)
+                progress.completedUnitCount = progress.totalUnitCount
                 taskRegistry.finish(token)
             }
             do {
@@ -163,7 +176,17 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
                     .appendingPathExtension((model.name as NSString).pathExtension)
                 destination = candidate
 
-                try await backend.fetchContents(of: itemID, to: candidate)
+                try await withTaskCancellationHandler {
+                    try await backend.fetchContents(
+                        of: itemID,
+                        to: candidate,
+                        progress: transfer
+                    )
+                } onCancel: {
+                    // Cancelling the task alone cannot interrupt the blocking
+                    // libmtp call; this flag is what its progress callback reads.
+                    transfer.cancel()
+                }
                 try Task.checkCancellation()
 
                 completion.value(candidate, FileProviderItem(model: model), nil)
@@ -301,6 +324,99 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
         progress.cancellationHandler = {
             token.cancel()
         }
+        return progress
+    }
+
+    /// Without this, macOS renders a folder of photos by materializing every
+    /// file through `fetchContents` just to draw an icon. On MTP that is a
+    /// multi-megabyte serialized download per thumbnail, which is why a large
+    /// camera folder never finished loading.
+    func fetchThumbnails(
+        for itemIdentifiers: [NSFileProviderItemIdentifier],
+        requestedSize size: CGSize,
+        perThumbnailCompletionHandler: @escaping (
+            NSFileProviderItemIdentifier,
+            Data?,
+            (any Error)?
+        ) -> Void,
+        completionHandler: @escaping ((any Error)?) -> Void
+    ) -> Progress {
+        let progress = Progress(totalUnitCount: Int64(itemIdentifiers.count))
+
+        let backend = self.backend
+        let perThumbnail = UncheckedSendable(value: perThumbnailCompletionHandler)
+        let completion = UncheckedSendable(value: completionHandler)
+        guard let token = taskRegistry.begin() else {
+            completionHandler(FileProviderSupport.cancelled)
+            progress.completedUnitCount = progress.totalUnitCount
+            return progress
+        }
+        let taskRegistry = self.taskRegistry
+
+        ProviderLog.fetch.debug(
+            "Fetching \(itemIdentifiers.count, privacy: .public) thumbnail(s)"
+        )
+
+        let task = Task {
+            let start = DispatchTime.now()
+            var served = 0
+            defer {
+                progress.completedUnitCount = progress.totalUnitCount
+                taskRegistry.finish(token)
+                let elapsed = (DispatchTime.now().uptimeNanoseconds &- start.uptimeNanoseconds)
+                    / 1_000_000
+                ProviderLog.fetch.info(
+                    "Served \(served, privacy: .public)/\(itemIdentifiers.count, privacy: .public) thumbnails in \(elapsed, privacy: .public) ms"
+                )
+            }
+
+            for identifier in itemIdentifiers {
+                // Finder cancels thumbnails as soon as they scroll out of view.
+                // Abandoning promptly is what keeps the single USB queue free.
+                if Task.isCancelled {
+                    perThumbnail.value(identifier, nil, FileProviderSupport.cancelled)
+                    progress.completedUnitCount += 1
+                    continue
+                }
+
+                guard let itemID = MTPItemID(fileProviderIdentifier: identifier.rawValue) else {
+                    perThumbnail.value(identifier, nil, FileProviderSupport.noSuchItem(identifier))
+                    progress.completedUnitCount += 1
+                    continue
+                }
+
+                do {
+                    if let data = try await backend.thumbnail(for: itemID) {
+                        served += 1
+                        perThumbnail.value(identifier, data, nil)
+                    } else {
+                        // Reporting "no thumbnail" lets the system draw a
+                        // generic icon. Never fall back to a full download.
+                        perThumbnail.value(
+                            identifier,
+                            nil,
+                            FileProviderSupport.unsupported(
+                                "This device provides no thumbnail for the item."
+                            )
+                        )
+                    }
+                } catch {
+                    perThumbnail.value(
+                        identifier,
+                        nil,
+                        FileProviderSupport.bridge(error, itemIdentifier: identifier)
+                    )
+                }
+                progress.completedUnitCount += 1
+            }
+
+            completion.value(nil)
+        }
+        token.install(task)
+        progress.cancellationHandler = {
+            token.cancel()
+        }
+
         return progress
     }
 

@@ -2,7 +2,13 @@
 import Foundation
 
 final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @unchecked Sendable {
-    private static let anchor = NSFileProviderSyncAnchor(Data("metadata-snapshot-v1".utf8))
+    private static let anchor = NSFileProviderSyncAnchor(Data("metadata-snapshot-v4".utf8))
+    /// Each page costs a round trip through fileproviderd that measured around
+    /// 200 ms on a 1916-item camera folder, while producing the page itself
+    /// takes about 2 ms from the in-memory folder snapshot. Fewer, larger pages
+    /// is therefore strictly better here; the cap only keeps a single XPC
+    /// response bounded for very large folders.
+    private static let pageSize = 500
 
     private let containerIdentifier: NSFileProviderItemIdentifier
     private let backend: any MTPBackend
@@ -45,19 +51,23 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
         let taskRegistry = self.taskRegistry
         let task = Task {
             defer { taskRegistry.finish(token) }
+            let start = DispatchTime.now()
             do {
                 try Task.checkCancellation()
-                let models = try await Self.models(
+                let result = try await Self.page(
                     for: containerIdentifier,
+                    startingAt: page,
                     backend: backend,
                     enumeratesDocument: enumeratesDocument
                 )
                 try Task.checkCancellation()
-                let items: [any NSFileProviderItem] = models.map(FileProviderItem.init(model:))
+                let items: [any NSFileProviderItem] = result.items.map(FileProviderItem.init(model:))
                 observer.value.didEnumerate(items)
-                observer.value.finishEnumerating(upTo: nil)
+                observer.value.finishEnumerating(upTo: result.nextPage)
+                let elapsed = (DispatchTime.now().uptimeNanoseconds &- start.uptimeNanoseconds)
+                    / 1_000_000
                 ProviderLog.enumeration.info(
-                    "Enumerated \(items.count) stable items for \(containerIdentifier.rawValue, privacy: .public)"
+                    "Enumerated \(items.count) stable items for \(containerIdentifier.rawValue, privacy: .public) in \(elapsed) ms"
                 )
             } catch is CancellationError {
                 ProviderLog.enumeration.debug(
@@ -79,8 +89,22 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
         for observer: NSFileProviderChangeObserver,
         from anchor: NSFileProviderSyncAnchor
     ) {
-        // Phase 2C is browse-driven. Metadata learned through folder enumeration
-        // is returned in the working set; there is not yet a background change feed.
+        // Phase 2D is browse-driven, so there is no change feed to replay. An
+        // anchor from an older build describes a snapshot this provider can no
+        // longer reason about; reporting "no changes" would strand Finder on
+        // that stale listing forever. Expiring it asks for a full re-read.
+        guard anchor == Self.anchor else {
+            ProviderLog.enumeration.info(
+                "Expiring stale sync anchor for \(self.containerIdentifier.rawValue, privacy: .public)"
+            )
+            observer.finishEnumeratingWithError(
+                NSError(
+                    domain: NSFileProviderErrorDomain,
+                    code: NSFileProviderError.syncAnchorExpired.rawValue
+                )
+            )
+            return
+        }
         observer.finishEnumeratingChanges(upTo: Self.anchor, moreComing: false)
     }
 
@@ -90,30 +114,67 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
         completionHandler(Self.anchor)
     }
 
-    private static func models(
+    private struct PageResult {
+        let items: [MTPItem]
+        let nextPage: NSFileProviderPage?
+    }
+
+    private struct PageToken: Codable {
+        let offset: Int
+    }
+
+    private static func page(
         for containerIdentifier: NSFileProviderItemIdentifier,
+        startingAt page: NSFileProviderPage,
         backend: any MTPBackend,
         enumeratesDocument: Bool
-    ) async throws -> [MTPItem] {
+    ) async throws -> PageResult {
         if containerIdentifier == .rootContainer {
-            return try await backend.rootItems()
+            return PageResult(items: try await backend.rootItems(), nextPage: nil)
         }
 
         if containerIdentifier == .workingSet {
-            return try await backend.workingSetItems()
+            return PageResult(items: try await backend.workingSetItems(), nextPage: nil)
         }
 
         // File Provider may keep an enumerator on a document as a change
         // subscription. Documents have no immediate children.
         if enumeratesDocument {
-            return []
+            return PageResult(items: [], nextPage: nil)
         }
 
         guard let itemID = MTPItemID(fileProviderIdentifier: containerIdentifier.rawValue) else {
             throw FileProviderSupport.noSuchItem(containerIdentifier)
         }
 
-        return try await backend.children(of: itemID)
+        let offset = try pageOffset(from: page)
+        let modelPage = try await backend.childrenPage(
+            of: itemID,
+            offset: offset,
+            limit: pageSize
+        )
+        return PageResult(
+            items: modelPage.items,
+            nextPage: try modelPage.nextOffset.map(makePage(offset:))
+        )
+    }
+
+    private static func pageOffset(from page: NSFileProviderPage) throws -> Int {
+        let data = page.rawValue
+        if data == NSFileProviderPage.initialPageSortedByName as Data
+            || data == NSFileProviderPage.initialPageSortedByDate as Data {
+            return 0
+        }
+
+        let token = try JSONDecoder().decode(PageToken.self, from: data)
+        guard token.offset >= 0 else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return token.offset
+    }
+
+    private static func makePage(offset: Int) throws -> NSFileProviderPage {
+        NSFileProviderPage(rawValue: try JSONEncoder().encode(PageToken(offset: offset)))
     }
 
 }

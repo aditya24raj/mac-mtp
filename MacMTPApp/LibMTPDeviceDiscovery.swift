@@ -28,7 +28,13 @@ actor LibMTPDeviceDiscovery: MTPDeviceDiscovering {
         LIBMTP_Init()
     }()
 
+    /// Reopening a ready device on every scan would contend with the File
+    /// Provider extension's MTP session, so cached metadata is reused. Storage
+    /// can still change under a connected phone, so refresh it occasionally.
+    private static let scansBetweenMetadataRefreshes = 20
+
     private var cachedDevicesByUSBKey: [USBKey: MTPDeviceDescriptor]
+    private var scanCount = 0
 
     init(cachedDevices: [MTPDeviceDescriptor] = []) {
         cachedDevicesByUSBKey = Dictionary(
@@ -48,8 +54,13 @@ actor LibMTPDeviceDiscovery: MTPDeviceDiscovering {
 
     func scan() async throws -> [MTPDeviceDescriptor] {
         let cachedDevicesByUSBKey = self.cachedDevicesByUSBKey
+        scanCount += 1
+        let refreshesMetadata = scanCount % Self.scansBetweenMetadataRefreshes == 0
         let devices = try await Task.detached(priority: .utility) {
-            try Self.scanSynchronously(cachedDevicesByUSBKey: cachedDevicesByUSBKey)
+            try Self.scanSynchronously(
+                cachedDevicesByUSBKey: cachedDevicesByUSBKey,
+                refreshesMetadata: refreshesMetadata
+            )
         }.value
         self.cachedDevicesByUSBKey = Dictionary(
             uniqueKeysWithValues: devices.map {
@@ -68,7 +79,8 @@ actor LibMTPDeviceDiscovery: MTPDeviceDiscovering {
     }
 
     private nonisolated static func scanSynchronously(
-        cachedDevicesByUSBKey: [USBKey: MTPDeviceDescriptor]
+        cachedDevicesByUSBKey: [USBKey: MTPDeviceDescriptor],
+        refreshesMetadata: Bool
     ) throws -> [MTPDeviceDescriptor] {
         _ = initializeLibrary
 
@@ -96,7 +108,19 @@ actor LibMTPDeviceDiscovery: MTPDeviceDiscovering {
                 busLocation: raw.bus_location,
                 deviceNumber: raw.devnum
             )
-            return cachedDevicesByUSBKey[key] ?? descriptor(for: rawDevice)
+            if let cached = cachedDevicesByUSBKey[key],
+               cached.availability == .ready,
+               !cached.storages.isEmpty {
+                guard refreshesMetadata else { return cached }
+                // Opening fails while the extension owns the MTP session, so a
+                // failed refresh must keep the known-good descriptor rather
+                // than report a phone that is still plugged in as unavailable.
+                let refreshed = descriptor(for: rawDevice)
+                return refreshed.availability == .ready && !refreshed.storages.isEmpty
+                    ? refreshed
+                    : cached
+            }
+            return descriptor(for: rawDevice)
         }
         .sorted { lhs, rhs in
             if lhs.displayName == rhs.displayName {
@@ -196,6 +220,7 @@ actor LibMTPDeviceDiscovery: MTPDeviceDiscovering {
             busLocation: raw.bus_location
         )
 
+        let storageIsReady = storageResult == 0 && !storages.isEmpty
         return MTPDeviceDescriptor(
             stableID: stableID,
             manufacturer: manufacturer,
@@ -206,8 +231,10 @@ actor LibMTPDeviceDiscovery: MTPDeviceDiscovering {
             busLocation: raw.bus_location,
             deviceNumber: raw.devnum,
             storages: storages,
-            availability: .ready,
-            statusDetail: storageResult == 0 ? nil : "The device opened, but its storage list could not be read."
+            availability: storageIsReady ? .ready : .unavailable,
+            statusDetail: storageIsReady
+                ? nil
+                : "The device opened, but its storage list could not be read. Reconnect the phone and try again."
         )
     }
 

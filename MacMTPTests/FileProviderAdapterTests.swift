@@ -130,23 +130,126 @@ final class FileProviderAdapterTests: XCTestCase {
         XCTAssertEqual(nsError.code, NSFileProviderError.noSuchItem.rawValue)
     }
 
+    func testLargeFolderEnumerationReturnsBoundedStablePages() async throws {
+        // Deliberately larger than any sensible page size so that continuation
+        // is exercised. The assertions describe the paging contract rather than
+        // a specific page size, which is a tuning decision.
+        let itemCount = 1_250
+        let backend = LargeFolderBackend(itemCount: itemCount)
+        let enumerator = FileProviderEnumerator(
+            containerIdentifier: NSFileProviderItemIdentifier(
+                backend.container.id.fileProviderIdentifier
+            ),
+            backend: backend
+        )
+
+        var page: NSFileProviderPage? = NSFileProviderPage(
+            rawValue: NSFileProviderPage.initialPageSortedByName as Data
+        )
+        var snapshots: [EnumerationSnapshot] = []
+
+        while let currentPage = page {
+            let snapshot = await enumerate(
+                enumerator,
+                description: "large folder page \(snapshots.count)",
+                startingAt: currentPage
+            )
+            snapshots.append(snapshot)
+            page = snapshot.nextPage
+            // Guards against a page token that never advances.
+            XCTAssertLessThan(snapshots.count, 100, "enumeration did not terminate")
+            if snapshots.count >= 100 { break }
+        }
+
+        XCTAssertGreaterThan(snapshots.count, 1, "expected the folder to be paged")
+        XCTAssertNil(snapshots.last?.nextPage)
+        XCTAssertTrue(snapshots.allSatisfy { $0.finishCount == 1 && $0.error == nil })
+
+        // Every page but the last is full, and none exceeds that size.
+        let pageSize = try XCTUnwrap(snapshots.first?.items.count)
+        XCTAssertTrue(snapshots.dropLast().allSatisfy { $0.items.count == pageSize })
+        XCTAssertTrue(snapshots.allSatisfy { $0.items.count <= pageSize })
+
+        let identifiers = snapshots.flatMap { $0.items.map(\.itemIdentifier) }
+        XCTAssertEqual(identifiers.count, itemCount)
+        XCTAssertEqual(Set(identifiers).count, identifiers.count)
+        XCTAssertEqual(
+            identifiers.map(\.rawValue),
+            backend.items.map { $0.id.fileProviderIdentifier },
+            "pages must cover the folder in a stable order"
+        )
+    }
+
     private func enumerate(
         _ enumerator: FileProviderEnumerator,
-        description: String
+        description: String,
+        startingAt page: NSFileProviderPage = NSFileProviderPage(
+            rawValue: NSFileProviderPage.initialPageSortedByName as Data
+        )
     ) async -> EnumerationSnapshot {
         let completion = expectation(description: description)
         let observer = EnumerationObserverSpy(completion: completion)
-        let initialPage = NSFileProviderPage(
-            rawValue: NSFileProviderPage.initialPageSortedByName as Data
-        )
 
-        enumerator.enumerateItems(for: observer, startingAt: initialPage)
+        enumerator.enumerateItems(for: observer, startingAt: page)
         await fulfillment(of: [completion], timeout: 2)
         return observer.snapshot
     }
 
     private func providerIdentifier(_ itemID: MTPItemID) -> NSFileProviderItemIdentifier {
         NSFileProviderItemIdentifier(itemID.fileProviderIdentifier)
+    }
+}
+
+private struct LargeFolderBackend: MTPBackend, Sendable {
+    let container: MTPItem
+    let items: [MTPItem]
+
+    init(itemCount: Int) {
+        let storageID: UInt32 = 0x0001_0001
+        let containerID = MTPItemID(objectID: 900)
+        container = MTPItem(
+            id: containerID,
+            storageID: storageID,
+            parentID: MTPItemID(storageID: storageID),
+            name: "Large",
+            kind: .folder,
+            size: nil
+        )
+        items = (0..<itemCount).map { index in
+            MTPItem(
+                id: MTPItemID(objectID: UInt32(1_000 + index)),
+                storageID: storageID,
+                parentID: containerID,
+                name: String(format: "file-%04d.txt", index),
+                kind: .file,
+                size: UInt64(index)
+            )
+        }
+    }
+
+    func cachedItem(for id: MTPItemID) -> MTPItem? {
+        id == container.id ? container : items.first { $0.id == id }
+    }
+
+    func rootItems() async throws -> [MTPItem] { [] }
+    func workingSetItems() async throws -> [MTPItem] { [container] + items }
+
+    func children(of itemID: MTPItemID) async throws -> [MTPItem] {
+        guard itemID == container.id else { throw MTPBackendError.itemNotFound(itemID) }
+        return items
+    }
+
+    func item(for id: MTPItemID) async throws -> MTPItem {
+        guard let item = cachedItem(for: id) else { throw MTPBackendError.itemNotFound(id) }
+        return item
+    }
+
+    func fetchContents(
+        of id: MTPItemID,
+        to destination: URL,
+        progress: MTPTransferProgress?
+    ) async throws {
+        throw MTPBackendError.contentsUnavailable(id)
     }
 }
 

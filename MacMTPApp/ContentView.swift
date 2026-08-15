@@ -12,7 +12,7 @@ struct ContentView: View {
                 fixtureSection
                 finderSection
 
-                Text("Phase 2C exposes connected Android devices in Finder through a read-only libmtp backend. Development fixtures remain available for deterministic testing.")
+                Text("Phase 2D hardens the read-only Finder experience with resilient device-domain reconciliation and paged large-folder enumeration. Development fixtures remain available for deterministic testing.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -128,16 +128,28 @@ struct ContentView: View {
 
 
                 if device.availability == .ready {
-                    Label(
-                        domainController.isRegistered(device)
-                            ? "Available in Finder"
-                            : "Preparing Finder Location…",
-                        systemImage: domainController.isRegistered(device)
-                            ? "checkmark.circle.fill"
-                            : "arrow.triangle.2.circlepath"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(domainController.isRegistered(device) ? .green : .secondary)
+                    HStack {
+                        Label(
+                            domainController.isRegistered(device)
+                                ? "Available in Finder"
+                                : "Preparing Finder Location…",
+                            systemImage: domainController.isRegistered(device)
+                                ? "checkmark.circle.fill"
+                                : "arrow.triangle.2.circlepath"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(domainController.isRegistered(device) ? .green : .secondary)
+
+                        if domainController.isRegistered(device) {
+                            let isResetting = domainController.isResetting(device)
+                            Button(isResetting ? "Resetting…" : "Reset Finder") {
+                                Task { await domainController.resetFinderDomain(for: device) }
+                            }
+                            .controlSize(.small)
+                            .disabled(isResetting)
+                            .help("Discard Finder's local replica and recreate this phone Location")
+                        }
+                    }
                 }
             }
             Spacer()

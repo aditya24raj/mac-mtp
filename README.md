@@ -1,8 +1,8 @@
 # mac-mtp File Provider proof of concept
 
-This repository contains a macOS app and a **Replicated File Provider** extension. It proves that an Android MTP hierarchy can appear in Finder without pretending that MTP is a POSIX filesystem. Phase 2C detects real devices with libmtp/libusb, creates one stable File Provider domain per connected phone, enumerates real folders, and downloads requested files on demand.
+This repository contains a macOS app and a **Replicated File Provider** extension. It proves that an Android MTP hierarchy can appear in Finder without pretending that MTP is a POSIX filesystem. Phase 2D detects real devices with libmtp/libusb, creates one stable File Provider domain per connected phone, enumerates real folders in bounded pages, and downloads requested files on demand.
 
-The app scans USB every three seconds and reports each detected Android device's manufacturer, model, serial number, USB IDs, and MTP storage metadata. Ready devices are persisted in the shared App Group and synchronized with Finder: connecting a phone adds its domain and disconnecting it removes that domain within the next scan cycle. When the extension owns the MTP interface, a lightweight libusb presence check prevents that expected exclusivity from being mistaken for a physical disconnect.
+The app scans USB every three seconds and reports each detected Android device's manufacturer, model, serial number, USB IDs, and MTP storage metadata. A connected device's metadata is reused between scans so the app does not fight the extension for the MTP session, and is re-read about once a minute so storage inserted after connection still appears; a re-read that fails keeps the last known-good descriptor rather than reporting a false disconnect. Ready devices are persisted in the shared App Group and synchronized with Finder: connecting a phone adds its domain and disconnecting it removes that domain within the next scan cycle. Monitoring continues when the app window is closed, every successful scan retries reconciliation, and a device update arriving during a File Provider operation replaces the older pending update. When the extension owns the MTP interface, a lightweight libusb presence check prevents that expected exclusivity from being mistaken for a physical disconnect.
 
 For a connected Pixel, Finder should show the phone's real hierarchy, for example:
 
@@ -18,15 +18,15 @@ Pixel 6a                           dynamic domain display name
 
 ## Project structure
 
-- `Native/CLibMTP` exposes Homebrew's libmtp C headers to Swift through a small Clang module.
+- `Native/CLibMTP` exposes Homebrew's libmtp C headers to Swift through a small Clang module, plus the version-pinned bulk-property shim and a standalone harness that exercises the shim against a stubbed property query.
 - `MacMTPApp/LibMTPDeviceDiscovery.swift` performs serialized, off-main-thread device discovery and copies all C-owned metadata into immutable Swift values before closing the MTP session.
 - `Shared/MTPDeviceDescriptor.swift` models real device/storage discovery output and derives a deterministic, privacy-preserving identity from the serial number, with USB location as the fallback.
 - `Shared/MTPDeviceRegistry.swift` stores ready-device descriptors and browse metadata locations in the shared App Group so the separately launched extension can resolve a domain back to its USB device.
 - `Shared/FakeDeviceDescriptor.swift` models discovery output: stable device identity, user-visible name, and fixture selection. The app, extension, and tests compile this same Foundation-only source.
 - `MacMTP` is the SwiftUI containing app. It synchronizes ready real devices automatically and provides Connect/Disconnect actions for the optional fake fixtures.
 - `MacMTPFileProvider` is the embedded `com.apple.fileprovider-nonui` app extension. macOS creates a separate extension instance for each domain; the instance selects the matching device backend from `domain.identifier`.
-- `MacMTPFileProvider/MTP` is independent of FileProvider. It contains `MTPItemID`, `MTPItem`, the async `MTPBackend` protocol, the immutable `FakeMTPBackend`, and the read-only `LibMTPBackend`.
-- `MacMTPTests` compiles the backend and File Provider adapter sources into a small logic-test bundle. This keeps the proof of concept free of an extra framework while testing stable MTP identities, materialized bytes, metadata mapping, repeated enumeration, and the complete working set.
+- `MacMTPFileProvider/MTP` is independent of FileProvider. It contains `MTPItemID`, `MTPItem`, the async `MTPBackend` protocol, `MTPTransferProgress`, the bounded `MTPMetadataCache`, the immutable `FakeMTPBackend`, and the read-only `LibMTPBackend`.
+- `MacMTPTests` compiles the backend and File Provider adapter sources into a small logic-test bundle. This keeps the proof of concept free of an extra framework while testing stable MTP identities, materialized bytes, metadata mapping, repeated and paged enumeration, and the complete working set.
 
 The intended replacement boundary is:
 
@@ -35,13 +35,19 @@ Finder → File Provider extension → MTPBackend → LibMTPBackend → libmtp/l
                                              ↘ FakeMTPBackend (fixtures)
 ```
 
-The real backend uses MTP storage and object IDs rather than paths as identity. It maintains a durable metadata snapshot for synchronous File Provider lookups, serializes USB operations through a persistent per-domain session, enumerates only the requested folder, and downloads a file into File Provider's temporary volume when Finder materializes it. New sessions enumerate the storage root before a nested request to accommodate Android responders that reject a nested `GetObjectHandles` as the first operation.
+The real backend uses MTP storage and object IDs rather than paths as identity. It maintains a bounded durable metadata snapshot for synchronous File Provider lookups, serializes USB operations through a persistent uncached per-domain session, and downloads a file into File Provider's temporary volume when Finder materializes it. A download reports transferred bytes to Finder's copy progress and aborts from libmtp's progress callback when Finder cancels it. Folder enumeration always starts from live child handles; the durable cache is never treated as folder contents. Small folders read metadata individually, while containers with at least 100 children — storage roots included, since MTP reports their objects with parent object 0 — use a depth-one bulk MTP property query and then serve Finder's pages from that verified live snapshot. Devices that reject the bulk query retain the slower per-item fallback. Isolated handles for objects Android removed before their metadata could be read are skipped.
+
+The libmtp handle is opened once per device and deliberately never released. Releasing it and reopening inside the same process returns a handle that accepts commands but fails every metadata, thumbnail, and content request, measured on a Pixel 6a and independent of re-detecting the raw device list. Because the backend used to close its handle after any failed operation, a single transient error left the whole extension process unable to read anything until the system happened to relaunch it.
+
+Finder previews come from `NSFileProviderThumbnailing`, backed by libmtp's embedded-thumbnail request. Without it macOS renders a photo folder by materializing every file through `fetchContents`, which on MTP is a multi-megabyte serialized download per icon. Items whose device has no preview report that rather than falling back to a download, and a device that does not implement the request at all is left alone for a minute before being tried again.
+
+The shim reproduces libmtp structure layouts that are not part of its public headers, so a different libmtp could return plausible but wrong names and sizes instead of an error. Three checks contain that: the shim refuses to run unless the compiled-against libmtp matches the pinned version, it rejects any property whose PTP data type is not the expected one, and the backend re-reads a sample of each bulk result through the supported per-object call before trusting it. A sample that disagrees disables the bulk path for the rest of the session and falls back.
 
 ## Why this matches current File Provider behavior
 
 Apple's replicated provider architecture has the system store and manage local replicas. Opening a dataless file calls `fetchContents`; this extension writes the complete fake object into `NSFileProviderManager.temporaryDirectoryURL()` and hands that URL to the system. Opening a folder calls its enumerator, which returns only the folder's immediate MTP children.
 
-Each domain's extension instance resolves the saved device descriptor from the App Group whenever macOS launches it. The working-set enumerator returns the durable metadata already learned by browsing instead of recursively scanning a phone that may contain tens of thousands of objects.
+Each domain's extension instance resolves the saved device descriptor from the App Group whenever macOS launches it. The real-device working set is deliberately bounded to storage roots so fileproviderd does not ingest every previously browsed phone object before servicing interactive Finder requests. Browse metadata is persisted after enumeration activity settles instead of rewriting the full snapshot after every page, and is flushed immediately when a folder's last page completes so a relaunched extension can still resolve that container. The snapshot holds a bounded number of least-recently-used items, never evicting storage roots, because the whole file is decoded during extension initialization.
 
 One lifecycle-driven adjustment to the backend API is a synchronous `cachedItem(for:)` metadata lookup. File Provider requires `enumerator(for:request:)` itself to return quickly and synchronously, including rejecting stale identifiers. The libmtp backend serves that lookup from its durable snapshot and never blocks this callback on USB.
 
@@ -130,6 +136,14 @@ xcodebuild -project MacMTP.xcodeproj \
   test
 ```
 
+The bulk-property shim cannot run inside that bundle because it needs libmtp and a device. Its pure logic — property-type validation, the UINT32/UINT64 size split, allocation ownership — is covered by a standalone harness that links a stubbed property query instead of libmtp:
+
+```sh
+clang -fsanitize=address -g -O1 -Wall \
+  -INative/CLibMTP -I/opt/homebrew/include -I/opt/homebrew/include/libusb-1.0 \
+  Native/CLibMTP/Tests/shim_harness.c -o /tmp/shim_harness && /tmp/shim_harness
+```
+
 ## Remove or reset development domains
 
 Use the containing app rather than deleting anything under `~/Library/CloudStorage`:
@@ -137,14 +151,16 @@ Use the containing app rather than deleting anything under `~/Library/CloudStora
 - A device-row **Disconnect** removes only that device's domain; **Connect** re-adds the same stable identifier.
 - **Remove All** removes only the legacy domain and the two fake fixture domains. Real domains continue to track physically connected devices.
 - **Reset All** removes those managed domains with `.removeAll` and recreates both fake devices. Use it after changing fake identifiers, metadata, versions, or hierarchy.
-- The app currently reconnects both fixtures when launched; they can be disconnected independently after real-device testing.
+- Fake fixtures are opt-in. App launch removes fixture domains left over from an earlier development run instead of reconnecting them automatically.
 - To uninstall the prototype, click **Remove All** first, stop the app, and then delete the built app.
 
 The code intentionally never calls `removeAllDomains`; it filters by its managed identifier prefix so future unrelated domains are preserved.
 
 ## Logs and diagnostics
 
-Domain registration/removal is logged with category `FileProviderDomain`. Extension initialization, enumeration, lookup, and content fetch use subsystem `dev.macmtp.prototype`.
+Domain registration/removal is logged with category `FileProviderDomain`. Extension initialization, enumeration, lookup, content fetch, and thumbnails use subsystem `dev.macmtp.prototype`. Enumeration, child listing, bulk metadata, and thumbnail batches all report their durations, which is what separates MTP cost from File Provider replication cost when a folder feels slow.
+
+Note that `log` is a zsh builtin; use `/usr/bin/log` explicitly. Info-level messages are not written to the persistent store, so `log stream` is required to watch a live reproduction.
 
 Use Xcode's debug console or stream the unified log:
 
@@ -160,8 +176,12 @@ pluginkit -m -A -D -p com.apple.fileprovider-nonui
 fileproviderctl dump
 ```
 
-## Deliberate Phase 2C limits
+## Deliberate Phase 2D limits
 
-The implementation is read-only. There is no upload, create, edit, rename, move, delete, trash, thumbnail generation, or background MTP change feed. The metadata snapshot grows as folders are browsed; Phase 2C does not recursively index the whole phone. Disconnecting a phone removes its domain and local File Provider replica, while reconnecting recreates the same stable domain identity.
+The implementation is read-only. There is no upload, create, edit, rename, move, delete, trash, or background MTP change feed. A stale sync anchor is reported as expired so Finder re-reads the container instead of being stranded on a listing from an older build.
 
-Discovery currently polls rather than using a native hot-plug callback. libmtp transfers are serialized inside each extension process, but cancellation cannot yet interrupt an in-progress C transfer. Before distribution, replace the local Homebrew archives with universal dependencies built for the supported deployment target and complete dependency licensing/notice work.
+Opening a very large folder for the first time after a connect is dominated by macOS, not by MTP. Measured on a Pixel 6a with a 1916-file camera folder: listing every child handle and reading full metadata for all of them takes about 1.8 seconds, while File Provider then spends roughly 15 ms per item building its local replica, or about 15 more seconds. An isolated 146-item folder shows the same split — 426 ms of MTP work against 2.2 seconds of replication. Enumeration therefore returns large pages, since each page costs a round trip through the system that dwarfs the few milliseconds needed to produce it. That replication cost is repaid on every reconnect because disconnecting removes the domain; keeping domains registered would avoid it at the price of phones lingering in Finder and replicas accumulating per device. Metadata is learned as folders are browsed. Very large folders use a version-pinned libmtp bulk-property shim; an incompatible device or libmtp falls back to serialized per-object metadata and can therefore remain slow. Disconnecting a phone removes its domain and local File Provider replica, while reconnecting recreates the same stable domain identity. Domain cleanup requires the app process to remain running; closing its window is supported, but explicitly quitting the app also stops USB monitoring. File Provider domains intentionally outlive their containing app, so stopping from Xcode alone does not remove an already registered real-device Location.
+
+Discovery currently polls rather than using a native hot-plug callback. Before distribution, replace the local Homebrew archives with universal dependencies built for the supported deployment target and complete dependency licensing/notice work.
+
+MTP allows one session per device and a libmtp device handle is not thread-safe, so every operation for a domain is serialized on a single queue. A large download therefore delays metadata requests queued behind it; Finder shows real transfer progress and cancelling a copy aborts the transfer promptly, and a request cancelled while still queued releases its turn without touching USB, but an in-flight transfer cannot run concurrently with an interactive lookup.

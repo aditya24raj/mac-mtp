@@ -162,6 +162,55 @@ final class FakeMTPBackendTests: XCTestCase {
         XCTAssertEqual(item.size, UInt64(data.count))
     }
 
+    func testFetchReportsTransferredBytes() async throws {
+        let backend = FakeMTPBackend()
+        let temporaryDirectory = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: temporaryDirectory) }
+
+        let recorder = TransferRecorder()
+        let progress = MTPTransferProgress { sent, total in
+            recorder.record(sent: sent, total: total)
+        }
+        let destination = temporaryDirectory.appendingPathComponent("hello.txt")
+        try await backend.fetchContents(
+            of: FakeMTPBackend.FixtureIDs.hello,
+            to: destination,
+            progress: progress
+        )
+
+        let item = try await backend.item(for: FakeMTPBackend.FixtureIDs.hello)
+        let updates = recorder.updates
+        XCTAssertFalse(updates.isEmpty)
+        XCTAssertEqual(updates.last?.sent, item.size)
+        XCTAssertEqual(updates.last?.total, item.size)
+        XCTAssertFalse(progress.isCancelled)
+    }
+
+    func testThumbnailsAreServedWithoutMaterializingContents() async throws {
+        let backend = FakeMTPBackend()
+
+        let imageThumbnail = try await backend.thumbnail(for: FakeMTPBackend.FixtureIDs.image1)
+        XCTAssertEqual(try XCTUnwrap(imageThumbnail).prefix(2), Data([0xff, 0xd8]))
+
+        // Items without a preview must report nil rather than fall back to a
+        // full download, which is what made large folders hang.
+        let textThumbnail = try await backend.thumbnail(for: FakeMTPBackend.FixtureIDs.hello)
+        XCTAssertNil(textThumbnail)
+        let folderThumbnail = try await backend.thumbnail(for: FakeMTPBackend.FixtureIDs.download)
+        XCTAssertNil(folderThumbnail)
+    }
+
+    func testCancellingATransferIsVisibleToTheBackend() throws {
+        // A libmtp download runs inside one blocking C call, so this flag is the
+        // only channel a cancelled File Provider request has into the transfer.
+        let progress = MTPTransferProgress()
+        XCTAssertFalse(progress.isCancelled)
+
+        progress.cancel()
+
+        XCTAssertTrue(progress.isCancelled)
+    }
+
     func testGeneratedJPEGsCanBeDecoded() async throws {
         let backend = FakeMTPBackend()
         let temporaryDirectory = try makeTemporaryDirectory()
@@ -232,5 +281,23 @@ final class FakeMTPBackendTests: XCTestCase {
 private extension Collection {
     var only: Element? {
         count == 1 ? first : nil
+    }
+}
+
+private final class TransferRecorder: @unchecked Sendable {
+    struct Update: Equatable {
+        let sent: UInt64
+        let total: UInt64
+    }
+
+    private let lock = NSLock()
+    private var recorded: [Update] = []
+
+    var updates: [Update] {
+        lock.withLock { recorded }
+    }
+
+    func record(sent: UInt64, total: UInt64) {
+        lock.withLock { recorded.append(Update(sent: sent, total: total)) }
     }
 }

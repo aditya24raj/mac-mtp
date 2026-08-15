@@ -15,6 +15,7 @@ final class DeviceDomainController: ObservableObject {
     @Published private(set) var errorMessage: String?
     @Published private(set) var registeredRealDeviceIDs: Set<String> = []
     @Published private(set) var realDeviceErrorMessage: String?
+    @Published private(set) var resettingRealDeviceIDs: Set<String> = []
 
     private static let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "com.macmtp.app",
@@ -23,6 +24,7 @@ final class DeviceDomainController: ObservableObject {
 
     private var attemptedAutomaticRegistration = false
     private var isSynchronizingRealDevices = false
+    private var pendingRealDevices: [MTPDeviceDescriptor]?
 
     var hasRegisteredDevices: Bool {
         !registeredDeviceIDs.isEmpty
@@ -40,11 +42,37 @@ final class DeviceDomainController: ObservableObject {
         registeredRealDeviceIDs.contains(device.stableID)
     }
 
+    func isResetting(_ device: MTPDeviceDescriptor) -> Bool {
+        resettingRealDeviceIDs.contains(device.stableID)
+    }
+
+    /// Waits out an in-flight reconciliation. Returns `false` if one is still
+    /// running after a few seconds, which means something is wedged and the
+    /// caller should report that rather than wait indefinitely.
+    private func waitForRealDeviceSynchronization() async -> Bool {
+        for _ in 0..<50 {
+            guard isSynchronizingRealDevices else { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return !isSynchronizingRealDevices
+    }
+
     func synchronizeRealDevices(_ discoveredDevices: [MTPDeviceDescriptor]) async {
+        // Always retain the newest snapshot. File Provider domain operations
+        // suspend this actor, so an unplug can arrive while an earlier add is
+        // still running. Dropping that snapshot leaves a stale Finder entry.
+        pendingRealDevices = discoveredDevices
         guard !isSynchronizingRealDevices else { return }
         isSynchronizingRealDevices = true
         defer { isSynchronizingRealDevices = false }
 
+        while let devices = pendingRealDevices {
+            pendingRealDevices = nil
+            await reconcileRealDevices(devices)
+        }
+    }
+
+    private func reconcileRealDevices(_ discoveredDevices: [MTPDeviceDescriptor]) async {
         let readyDevices = discoveredDevices.filter { $0.availability == .ready }
         do {
             let registry = try MTPDeviceRegistry.live()
@@ -58,6 +86,9 @@ final class DeviceDomainController: ObservableObject {
                 domainIdentifierRawValue: domain.identifier.rawValue
             ) && !expectedIdentifiers.contains(domain.identifier.rawValue) {
                 _ = try await NSFileProviderManager.remove(domain, mode: .removeAll)
+                Self.logger.info(
+                    "Removed disconnected real-device domain \(domain.identifier.rawValue, privacy: .public)"
+                )
             }
 
             let existingDomains = Dictionary(
@@ -82,7 +113,57 @@ final class DeviceDomainController: ObservableObject {
     func registerAutomatically() async {
         guard !attemptedAutomaticRegistration else { return }
         attemptedAutomaticRegistration = true
-        await connectAll()
+        do {
+            let removedCount = try await removeManagedDomains()
+            try await refreshRegisteredDevices()
+            statusMessage = removedCount == 0
+                ? "Development fixtures are available but disconnected."
+                : "Removed persistent development fixture domains."
+        } catch {
+            recordFailure("Could not prepare development fixtures", error: error)
+        }
+    }
+
+    func resetFinderDomain(for device: MTPDeviceDescriptor) async {
+        guard !resettingRealDeviceIDs.contains(device.stableID) else { return }
+        resettingRealDeviceIDs.insert(device.stableID)
+        defer { resettingRealDeviceIDs.remove(device.stableID) }
+
+        // A discovery scan reconciles every three seconds and may own the
+        // domain operations right now. Waiting keeps the button honest instead
+        // of dropping the click.
+        guard await waitForRealDeviceSynchronization() else {
+            realDeviceErrorMessage =
+                "Finder domains are busy syncing. Try Reset Finder again in a moment."
+            return
+        }
+        isSynchronizingRealDevices = true
+        defer { isSynchronizingRealDevices = false }
+
+        do {
+            let registry = try MTPDeviceRegistry.live()
+            var devices = try registry.loadDevices()
+            if let index = devices.firstIndex(where: { $0.stableID == device.stableID }) {
+                devices[index] = device
+            } else {
+                devices.append(device)
+            }
+            try registry.saveDevices(devices.filter { $0.availability == .ready })
+
+            let domains = try await NSFileProviderManager.domains()
+            for domain in domains where domain.identifier.rawValue == device.domainIdentifierRawValue {
+                _ = try await NSFileProviderManager.remove(domain, mode: .removeAll)
+            }
+            try await addDomain(for: device)
+            try await refreshRegisteredRealDevices()
+            realDeviceErrorMessage = nil
+            Self.logger.info("Reset Finder domain for \(device.displayName, privacy: .public)")
+        } catch {
+            realDeviceErrorMessage = error.localizedDescription
+            Self.logger.error(
+                "Could not reset Finder domain: \(error.localizedDescription, privacy: .public)"
+            )
+        }
     }
 
     func connectAll() async {
