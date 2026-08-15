@@ -10,18 +10,19 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         category: "mtp-backend"
     )
     private static let bulkFolderThreshold = 100
+    /// The parent handle MTP uses for objects sitting directly in a storage.
+    private static let rootParentHandle = UInt32.max
 
     private let cache: MTPMetadataCache
-    private let childHandleCache = MTPChildHandleCache()
-    private let folderSnapshotCache = MTPFolderSnapshotCache()
+    private let listings = MTPDirectoryListingCache()
     private let bulkMetadata = MTPBulkMetadataSupport()
     private let thumbnailSupport = MTPThumbnailSupport()
     private let session: LibMTPDeviceSession
-    private let deviceID: String
+    private let storageIDs: Set<UInt32>
 
     init(device: MTPDeviceDescriptor, metadataSnapshotURL: URL) {
-        deviceID = device.stableID
         session = LibMTPDeviceSession(device: device)
+        storageIDs = Set(device.storages.map(\.id))
         cache = MTPMetadataCache(
             rootItems: device.storages.map {
                 MTPItem(
@@ -44,8 +45,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
     func invalidate() {
         // Only in-memory browse state is dropped. The MTP handle stays open for
         // the life of the process; see MTPDeviceHandleRegistry.
-        childHandleCache.removeAll()
-        folderSnapshotCache.removeAll()
+        listings.removeAll()
     }
 
     func rootItems() async throws -> [MTPItem] {
@@ -61,19 +61,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
     }
 
     func children(of itemID: MTPItemID) async throws -> [MTPItem] {
-        var offset = 0
-        var result: [MTPItem] = []
-
-        while true {
-            let page = try await childrenPage(of: itemID, offset: offset, limit: 100)
-            result.append(contentsOf: page.items)
-            guard let nextOffset = page.nextOffset else { break }
-            offset = nextOffset
-        }
-
-        return result.sorted {
-            $0.name.localizedStandardCompare($1.name) == .orderedAscending
-        }
+        try await listing(of: itemID).items
     }
 
     func childrenPage(
@@ -81,300 +69,27 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         offset: Int,
         limit: Int
     ) async throws -> MTPItemPage {
-        let container: MTPItem
-        if let cached = cache.item(for: itemID) {
-            container = cached
-        } else {
-            container = try await item(for: itemID)
-        }
-        guard container.kind.isContainer else {
-            throw MTPBackendError.notAContainer(itemID)
-        }
-
-        var handles: [UInt32]
-        if offset > 0, let cachedHandles = childHandleCache.handles(for: itemID) {
-            handles = cachedHandles
-        } else {
-            let listingStart = DispatchTime.now()
-            folderSnapshotCache.remove(for: itemID)
-            // A folder is only listable once its own ancestors have been listed
-            // in this session.
-            try await ensureAddressable(itemID)
-            let deviceID = self.deviceID
-            handles = try await session.perform { handle in
-                let handles = try Self.childHandles(of: container, handle: handle)
-                MTPDeviceHandleRegistry.shared.markListed(itemID, forDevice: deviceID)
-                return handles
-            }
-            childHandleCache.store(handles, for: itemID)
-            Self.logger.info(
-                "Listed \(handles.count) child handles in \(Self.milliseconds(since: listingStart)) ms"
-            )
-
-            if bulkMetadata.isEnabled, handles.count >= Self.bulkFolderThreshold {
-                let bulkStart = DispatchTime.now()
-                let liveHandles = Set(handles)
-                // MTP reports objects directly inside a storage with parent
-                // object 0, so a storage root is queryable the same way. Its
-                // results are still narrowed to this storage by `liveHandles`.
-                let parentHandle: UInt32 = switch itemID.kind {
-                case .storage: 0
-                case .object: itemID.numericID
-                }
-                if let bulkItems = try await session.perform({ handle in
-                    Self.bulkChildren(
-                        from: handle,
-                        container: container,
-                        parentID: itemID,
-                        parentHandle: parentHandle
-                    )
-                }) {
-                    let liveItems = bulkItems.filter { liveHandles.contains($0.id.numericID) }
-                    let maximumMissing = max(3, handles.count / 100)
-                    if handles.count - liveItems.count <= maximumMissing {
-                        let sortedItems = liveItems.sorted {
-                            $0.name.localizedStandardCompare($1.name) == .orderedAscending
-                        }
-                        let isConsistent = try await session.perform { handle in
-                            Self.bulkResultsMatchPerObjectMetadata(sortedItems, from: handle)
-                        }
-                        guard isConsistent else {
-                            // Wrong-but-plausible values mean this build is
-                            // misreading libmtp's layout. Per-object metadata is
-                            // the only trustworthy source for the rest of the
-                            // session.
-                            bulkMetadata.disable()
-                            Self.logger.error(
-                                "Bulk folder metadata disagreed with per-object metadata; disabling it for this session"
-                            )
-                            folderSnapshotCache.remove(for: itemID)
-                            return try await childrenPage(of: itemID, offset: offset, limit: limit)
-                        }
-                        folderSnapshotCache.store(sortedItems, for: itemID)
-                        handles = sortedItems.map(\.id.numericID)
-                        childHandleCache.store(handles, for: itemID)
-                        cache.merge(sortedItems)
-                        Self.logger.info(
-                            "Loaded \(sortedItems.count) items with bulk folder metadata in \(Self.milliseconds(since: bulkStart)) ms"
-                        )
-                    } else {
-                        Self.logger.notice(
-                            "Rejected incomplete bulk folder metadata: \(liveItems.count) of \(handles.count) handles"
-                        )
-                    }
-                } else {
-                    Self.logger.notice("Device rejected bulk folder metadata; using per-item fallback")
-                }
-            }
-        }
-
-        let safeOffset = min(max(0, offset), handles.count)
-        let end = min(handles.count, safeOffset + max(1, limit))
-        if let folderItems = folderSnapshotCache.items(for: itemID) {
-            let nextOffset = end < folderItems.count ? end : nil
-            if nextOffset == nil {
-                cache.flush()
-            }
-            return MTPItemPage(
-                items: Array(folderItems[safeOffset..<end]),
-                nextOffset: nextOffset
-            )
-        }
-
-        let requestedHandles = Array(handles[safeOffset..<end])
-        let perItemStart = DispatchTime.now()
-        let items = try await session.perform { handle in
-            var result: [MTPItem] = []
-            var consecutiveFailures = 0
-            var lastFailure: String?
-
-            for objectID in requestedHandles {
-                guard let file = LIBMTP_Get_Filemetadata(handle, objectID) else {
-                    consecutiveFailures += 1
-                    lastFailure = Self.errorDetail(from: handle)
-                        ?? "Object \(objectID) disappeared before its metadata was read."
-                    // Android can briefly return handles for objects that were
-                    // deleted or are being rewritten. Skip isolated failures,
-                    // but stop promptly when the USB session itself is failing.
-                    if consecutiveFailures >= 3 {
-                        throw MTPBackendError.operationFailed(
-                            lastFailure ?? "Several consecutive metadata requests failed."
-                        )
-                    }
-                    continue
-                }
-
-                consecutiveFailures = 0
-                result.append(Self.makeItem(from: file.pointee))
-                LIBMTP_destroy_file_t(file)
-            }
-            return result
-        }
-        Self.logger.info(
-            "Read \(items.count) items with per-object metadata in \(Self.milliseconds(since: perItemStart)) ms"
-        )
-        if !items.isEmpty {
-            cache.merge(items)
-        }
-        let nextOffset = end < handles.count ? end : nil
+        let items = try await listing(of: itemID).items
+        let safeOffset = min(max(0, offset), items.count)
+        let end = min(items.count, safeOffset + max(1, limit))
+        let nextOffset = end < items.count ? end : nil
         if nextOffset == nil {
             cache.flush()
         }
-        return MTPItemPage(items: items, nextOffset: nextOffset)
-    }
-
-    /// Reads a few entries back through the per-object path this shim replaces.
-    /// A libmtp whose structure layout differs from the one the shim mirrors
-    /// returns plausible-looking values rather than an error, so the only real
-    /// defense is comparing against metadata read the slow, supported way.
-    private static func bulkResultsMatchPerObjectMetadata(
-        _ items: [MTPItem],
-        from handle: UnsafeMutablePointer<LIBMTP_mtpdevice_t>
-    ) -> Bool {
-        let sampleIndices = Set([0, items.count / 2, items.count - 1])
-        for index in sampleIndices.sorted() {
-            guard let item = items[safe: index] else { continue }
-            guard let file = LIBMTP_Get_Filemetadata(handle, item.id.numericID) else {
-                // The object disappeared between the two reads. That is normal
-                // on a live phone and says nothing about the layout.
-                LIBMTP_Clear_Errorstack(handle)
-                continue
-            }
-            defer { LIBMTP_destroy_file_t(file) }
-
-            let verified = makeItem(from: file.pointee)
-            guard verified.name == item.name,
-                  verified.kind == item.kind,
-                  verified.size == item.size
-            else {
-                return false
-            }
-        }
-        return true
-    }
-
-    /// Makes an object addressable in the current MTP session.
-    ///
-    /// This responder answers metadata, thumbnail, and content requests for an
-    /// object only after its parent folder has been listed in the session that
-    /// asks. Measured on a Pixel 6a: from a fresh session, listing the storage
-    /// root and then requesting a photo in DCIM/Camera fails on all three,
-    /// while walking root then DCIM then Camera makes all three succeed.
-    ///
-    /// The durable metadata snapshot is what makes this reachable — it answers
-    /// lookups without touching USB, so File Provider can ask to download a
-    /// file whose folder this process never listed, which is what happens after
-    /// a reconnect or an extension relaunch.
-    private func ensureAddressable(_ id: MTPItemID) async throws {
-        let ancestors = cachedAncestors(of: id)
-        guard !ancestors.isEmpty else { return }
-
-        let deviceID = self.deviceID
-        try await session.perform { handle in
-            for container in ancestors
-            where !MTPDeviceHandleRegistry.shared.hasListed(container.id, forDevice: deviceID) {
-                _ = try Self.childHandles(of: container, handle: handle)
-                MTPDeviceHandleRegistry.shared.markListed(container.id, forDevice: deviceID)
-            }
-        }
-    }
-
-    /// The chain of containers above `id`, storage root first.
-    private func cachedAncestors(of id: MTPItemID) -> [MTPItem] {
-        var ancestors: [MTPItem] = []
-        var cursor = cache.item(for: id)?.parentID
-
-        while let parentID = cursor {
-            guard let parent = cache.item(for: parentID) else { break }
-            ancestors.append(parent)
-            cursor = parent.parentID
-            // Storage roots have no parent, so this terminates; the guard also
-            // stops a corrupted snapshot from looping forever.
-            if ancestors.count > 64 { break }
-        }
-        return ancestors.reversed()
-    }
-
-    private static func childHandles(
-        of container: MTPItem,
-        handle: UnsafeMutablePointer<LIBMTP_mtpdevice_t>
-    ) throws -> [UInt32] {
-        let parentObjectID: UInt32 = switch container.id.kind {
-        case .storage: UInt32.max
-        case .object: container.id.numericID
-        }
-
-        var pointer: UnsafeMutablePointer<UInt32>?
-        let count = LIBMTP_Get_Children(
-            handle,
-            container.storageID,
-            parentObjectID,
-            &pointer
-        )
-        guard count >= 0 else {
-            throw MTPBackendError.operationFailed(
-                errorDetail(from: handle) ?? "libmtp could not list child object identifiers."
-            )
-        }
-        guard count > 0, let pointer else { return [] }
-        defer { free(pointer) }
-        return Array(UnsafeBufferPointer(start: pointer, count: Int(count)))
-    }
-
-    private static func bulkChildren(
-        from handle: UnsafeMutablePointer<LIBMTP_mtpdevice_t>,
-        container: MTPItem,
-        parentID: MTPItemID,
-        parentHandle: UInt32
-    ) -> [MTPItem]? {
-        var metadata: UnsafeMutablePointer<macmtp_child_metadata_t>?
-        var count = 0
-        guard macmtp_get_folder_children_metadata(
-            handle,
-            parentHandle,
-            &metadata,
-            &count
-        ) == 0 else {
-            return nil
-        }
-        defer { macmtp_free_folder_children_metadata(metadata, count) }
-        guard let metadata, count > 0 else { return [] }
-
-        return (0..<count).compactMap { index in
-            let value = metadata[index]
-            guard let filename = value.filename else { return nil }
-            let isFolder = value.object_format == MACMTP_FORMAT_ASSOCIATION
-            return MTPItem(
-                id: MTPItemID(objectID: value.object_id),
-                storageID: container.storageID,
-                parentID: parentID,
-                name: String(cString: filename),
-                kind: isFolder ? .folder : .file,
-                size: isFolder ? nil : value.object_size
-            )
-        }
+        return MTPItemPage(items: Array(items[safeOffset..<end]), nextOffset: nextOffset)
     }
 
     func item(for id: MTPItemID) async throws -> MTPItem {
         if let cached = cache.item(for: id) {
             return cached
         }
-        guard id.kind == .object else {
+        guard let parent = id.parent, let name = id.name else {
             throw MTPBackendError.itemNotFound(id)
         }
-
-        try await ensureAddressable(id)
-        let item = try await session.perform { handle in
-                guard let file = LIBMTP_Get_Filemetadata(handle, id.numericID) else {
-                    if let detail = Self.errorDetail(from: handle) {
-                        throw MTPBackendError.operationFailed(detail)
-                    }
-                    throw MTPBackendError.itemNotFound(id)
-                }
-                defer { LIBMTP_destroy_file_t(file) }
-                return Self.makeItem(from: file.pointee)
+        guard let item = try await listing(of: parent).items.first(where: { $0.name == name })
+        else {
+            throw MTPBackendError.itemNotFound(id)
         }
-        cache.merge([item])
         return item
     }
 
@@ -393,44 +108,50 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
             withIntermediateDirectories: true
         )
 
-        try await ensureAddressable(id)
+        // Handles are only as current as the listing that produced them, and
+        // this responder reuses them for unrelated objects. Wrong bytes in a
+        // copied file are the worst outcome available here, so confirm the
+        // handle still names this item before transferring. One extra round
+        // trip is noise against a download.
+        let handle = try await resolveVerifiedHandle(for: id, expecting: requestedItem)
+
         do {
-            try await session.perform { handle in
-                    let result = destination.path.withCString { path in
-                        guard let progress else {
-                            return LIBMTP_Get_File_To_File(handle, id.numericID, path, nil, nil)
-                        }
-                        // The callback runs on this queue inside the blocking C
-                        // call, so passing the object unretained is safe: the
-                        // caller holds it for the whole transfer.
-                        return withExtendedLifetime(progress) {
-                            LIBMTP_Get_File_To_File(
-                                handle,
-                                id.numericID,
-                                path,
-                                { sent, total, context in
-                                    guard let context else { return 0 }
-                                    let progress = Unmanaged<MTPTransferProgress>
-                                        .fromOpaque(context)
-                                        .takeUnretainedValue()
-                                    progress.report(sent: sent, total: total)
-                                    // A non-zero result asks libmtp to abort.
-                                    return progress.isCancelled ? 1 : 0
-                                },
-                                Unmanaged.passUnretained(progress).toOpaque()
-                            )
-                        }
+            try await session.perform { device in
+                let result = destination.path.withCString { path in
+                    guard let progress else {
+                        return LIBMTP_Get_File_To_File(device, handle, path, nil, nil)
                     }
-                    guard result == 0 else {
-                        // A device that honors the abort reports a generic
-                        // failure; report the user's intent instead.
-                        if progress?.isCancelled == true {
-                            throw CancellationError()
-                        }
-                        throw MTPBackendError.operationFailed(
-                            Self.errorDetail(from: handle) ?? "libmtp could not download object \(id.numericID)."
+                    // The callback runs on this queue inside the blocking C
+                    // call, so passing the object unretained is safe: the
+                    // caller holds it for the whole transfer.
+                    return withExtendedLifetime(progress) {
+                        LIBMTP_Get_File_To_File(
+                            device,
+                            handle,
+                            path,
+                            { sent, total, context in
+                                guard let context else { return 0 }
+                                let progress = Unmanaged<MTPTransferProgress>
+                                    .fromOpaque(context)
+                                    .takeUnretainedValue()
+                                progress.report(sent: sent, total: total)
+                                // A non-zero result asks libmtp to abort.
+                                return progress.isCancelled ? 1 : 0
+                            },
+                            Unmanaged.passUnretained(progress).toOpaque()
                         )
                     }
+                }
+                guard result == 0 else {
+                    // A device that honors the abort reports a generic
+                    // failure; report the user's intent instead.
+                    if progress?.isCancelled == true {
+                        throw CancellationError()
+                    }
+                    throw MTPBackendError.operationFailed(
+                        Self.errorDetail(from: device) ?? "libmtp could not download \(id)."
+                    )
+                }
             }
         } catch {
             try? FileManager.default.removeItem(at: destination)
@@ -441,28 +162,20 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
     func thumbnail(for id: MTPItemID) async throws -> Data? {
         guard id.kind == .object, thumbnailSupport.isEnabled else { return nil }
 
-        try await ensureAddressable(id)
-        let data = try await session.perform { handle in
-            var pointer: UnsafeMutablePointer<UInt8>?
-            var size: UInt32 = 0
-            let result = LIBMTP_Get_Thumbnail(handle, id.numericID, &pointer, &size)
-            guard result == 0, let pointer, size > 0 else {
-                // A device without an embedded thumbnail for this object is
-                // normal, not a session failure. Returning nil rather than
-                // throwing keeps the MTP session open.
-                LIBMTP_Clear_Errorstack(handle)
-                if let pointer { free(pointer) }
-                return Data?.none
-            }
-            defer { free(pointer) }
-            return Data(bytes: pointer, count: Int(size))
+        // Unlike content, a stale handle here costs at worst one wrong preview
+        // that the next enumeration corrects, so this skips verification and
+        // self-heals instead: a failure re-lists the parent and retries once.
+        var data = try await readThumbnail(for: id)
+        if data == nil, let parent = id.parent {
+            listings.remove(parent)
+            data = try await readThumbnail(for: id)
         }
 
         if data == nil {
             // Some responders do not implement GetThumb at all. Stop paying a
             // USB round trip per item once that is clear.
             if thumbnailSupport.recordFailure() {
-                Self.logger.notice("Device does not provide MTP thumbnails; disabling thumbnail requests")
+                Self.logger.notice("Device does not provide MTP thumbnails; backing off thumbnail requests")
             }
         } else {
             thumbnailSupport.recordSuccess()
@@ -470,24 +183,338 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         return data
     }
 
-    private static func milliseconds(since start: DispatchTime) -> Int {
-        Int((DispatchTime.now().uptimeNanoseconds &- start.uptimeNanoseconds) / 1_000_000)
+    private func readThumbnail(for id: MTPItemID) async throws -> Data? {
+        guard let handle = try await resolveHandle(for: id) else { return nil }
+        return try await session.perform { device in
+            var pointer: UnsafeMutablePointer<UInt8>?
+            var size: UInt32 = 0
+            let result = LIBMTP_Get_Thumbnail(device, handle, &pointer, &size)
+            guard result == 0, let pointer, size > 0 else {
+                // A device without an embedded thumbnail for this object is
+                // normal, not a session failure. Returning nil rather than
+                // throwing keeps the MTP session open.
+                LIBMTP_Clear_Errorstack(device)
+                if let pointer { free(pointer) }
+                return Data?.none
+            }
+            defer { free(pointer) }
+            return Data(bytes: pointer, count: Int(size))
+        }
     }
 
-    private static func makeItem(from file: LIBMTP_file_t) -> MTPItem {
-        let parentID: MTPItemID = if file.parent_id == 0 || file.parent_id == UInt32.max {
-            MTPItemID(storageID: file.storage_id)
-        } else {
-            MTPItemID(objectID: file.parent_id)
+    // MARK: - Listing and handle resolution
+
+    /// Lists a container, caching the result for this session.
+    ///
+    /// Listing is also how handles are discovered, and this responder refuses
+    /// to serve a folder whose ancestors it has not listed in the current
+    /// session. Both fall out of resolving the parent chain here, so the cache
+    /// being warm is exactly the condition under which skipping the device is
+    /// safe.
+    private func listing(of folderID: MTPItemID) async throws -> MTPDirectoryListing {
+        if let cached = listings.listing(for: folderID) {
+            return cached
         }
-        let name = file.filename.map { String(cString: $0) }
-            ?? "Object \(file.item_id)"
+
+        guard folderID.kind == .storage || storageIDs.contains(folderID.storageID) else {
+            throw MTPBackendError.itemNotFound(folderID)
+        }
+        if let container = cache.item(for: folderID), !container.kind.isContainer {
+            throw MTPBackendError.notAContainer(folderID)
+        }
+
+        let folderHandle: UInt32
+        if folderID.kind == .storage {
+            folderHandle = Self.rootParentHandle
+        } else if let resolved = try await resolveHandle(for: folderID) {
+            folderHandle = resolved
+        } else {
+            throw MTPBackendError.itemNotFound(folderID)
+        }
+
+        let listingStart = DispatchTime.now()
+        let storageID = folderID.storageID
+        let handles = try await session.perform { device in
+            try Self.childHandles(
+                storageID: storageID,
+                parentHandle: folderHandle,
+                device: device
+            )
+        }
+        Self.logger.info(
+            "Listed \(handles.count) child handles in \(Self.milliseconds(since: listingStart)) ms"
+        )
+
+        var items: [MTPItem]
+        var handlesByName: [String: UInt32] = [:]
+
+        if let bulk = try await bulkListing(
+            folderID: folderID,
+            folderHandle: folderHandle,
+            handles: handles
+        ) {
+            items = bulk.items
+            handlesByName = bulk.handlesByName
+        } else {
+            let perItemStart = DispatchTime.now()
+            let read = try await session.perform { device in
+                Self.perObjectItems(
+                    handles: handles,
+                    folderID: folderID,
+                    device: device
+                )
+            }
+            Self.logger.info(
+                "Read \(read.items.count) items with per-object metadata in \(Self.milliseconds(since: perItemStart)) ms"
+            )
+            items = read.items
+            handlesByName = read.handlesByName
+        }
+
+        items.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let listing = MTPDirectoryListing(items: items, handlesByName: handlesByName)
+        listings.store(listing, for: folderID)
+        if !items.isEmpty {
+            cache.merge(items)
+        }
+        return listing
+    }
+
+    /// The current handle for an item, discovered by listing its parent.
+    private func resolveHandle(for id: MTPItemID) async throws -> UInt32? {
+        guard let parent = id.parent, let name = id.name else { return nil }
+        return try await listing(of: parent).handlesByName[name]
+    }
+
+    /// Resolves a handle and confirms it still names the expected item,
+    /// re-listing the parent once if it does not.
+    private func resolveVerifiedHandle(
+        for id: MTPItemID,
+        expecting expected: MTPItem
+    ) async throws -> UInt32 {
+        for attempt in 0..<2 {
+            guard let handle = try await resolveHandle(for: id) else {
+                if attempt == 0, let parent = id.parent {
+                    listings.remove(parent)
+                    continue
+                }
+                throw MTPBackendError.itemNotFound(id)
+            }
+
+            let matches = try await session.perform { device -> Bool in
+                guard let file = LIBMTP_Get_Filemetadata(device, handle) else {
+                    LIBMTP_Clear_Errorstack(device)
+                    return false
+                }
+                defer { LIBMTP_destroy_file_t(file) }
+                let name = file.pointee.filename.map { String(cString: $0) }
+                guard name == expected.name else { return false }
+                guard let expectedSize = expected.size else { return true }
+                return file.pointee.filesize == expectedSize
+            }
+            if matches {
+                return handle
+            }
+
+            Self.logger.notice(
+                "Handle \(handle) no longer names the expected item; re-listing its folder"
+            )
+            if let parent = id.parent {
+                listings.remove(parent)
+            }
+        }
+        throw MTPBackendError.itemNotFound(id)
+    }
+
+    // MARK: - Device reads
+
+    private static func childHandles(
+        storageID: UInt32,
+        parentHandle: UInt32,
+        device: UnsafeMutablePointer<LIBMTP_mtpdevice_t>
+    ) throws -> [UInt32] {
+        var pointer: UnsafeMutablePointer<UInt32>?
+        let count = LIBMTP_Get_Children(device, storageID, parentHandle, &pointer)
+        guard count >= 0 else {
+            throw MTPBackendError.operationFailed(
+                errorDetail(from: device) ?? "libmtp could not list child object identifiers."
+            )
+        }
+        guard count > 0, let pointer else { return [] }
+        defer { free(pointer) }
+        return Array(UnsafeBufferPointer(start: pointer, count: Int(count)))
+    }
+
+    private static func perObjectItems(
+        handles: [UInt32],
+        folderID: MTPItemID,
+        device: UnsafeMutablePointer<LIBMTP_mtpdevice_t>
+    ) -> (items: [MTPItem], handlesByName: [String: UInt32]) {
+        var items: [MTPItem] = []
+        var handlesByName: [String: UInt32] = [:]
+        var consecutiveFailures = 0
+
+        for objectID in handles {
+            guard let file = LIBMTP_Get_Filemetadata(device, objectID) else {
+                consecutiveFailures += 1
+                LIBMTP_Clear_Errorstack(device)
+                // Android can briefly return handles for objects that were
+                // deleted or are being rewritten. Skip isolated failures, but
+                // stop reading once the session itself looks unhealthy.
+                if consecutiveFailures >= 3 { break }
+                continue
+            }
+            defer { LIBMTP_destroy_file_t(file) }
+            consecutiveFailures = 0
+
+            guard let item = makeItem(from: file.pointee, in: folderID) else { continue }
+            items.append(item)
+            handlesByName[item.name] = objectID
+        }
+        return (items, handlesByName)
+    }
+
+    private func bulkListing(
+        folderID: MTPItemID,
+        folderHandle: UInt32,
+        handles: [UInt32]
+    ) async throws -> (items: [MTPItem], handlesByName: [String: UInt32])? {
+        guard bulkMetadata.isEnabled, handles.count >= Self.bulkFolderThreshold else {
+            return nil
+        }
+
+        let bulkStart = DispatchTime.now()
+        // MTP reports objects directly inside a storage with parent object 0,
+        // so a storage root is queryable the same way.
+        let queryHandle = folderID.kind == .storage ? 0 : folderHandle
+        guard let bulk = try await session.perform({ device in
+            Self.bulkChildren(from: device, folderID: folderID, parentHandle: queryHandle)
+        }) else {
+            Self.logger.notice("Device rejected bulk folder metadata; using per-item fallback")
+            return nil
+        }
+
+        let liveHandles = Set(handles)
+        let live = bulk.filter { liveHandles.contains($0.handle) }
+        let maximumMissing = max(3, handles.count / 100)
+        guard handles.count - live.count <= maximumMissing else {
+            Self.logger.notice(
+                "Rejected incomplete bulk folder metadata: \(live.count) of \(handles.count) handles"
+            )
+            return nil
+        }
+
+        let isConsistent = try await session.perform { device in
+            Self.bulkResultsMatchPerObjectMetadata(live, device: device)
+        }
+        guard isConsistent else {
+            // Wrong-but-plausible values mean this build is misreading libmtp's
+            // layout. Per-object metadata is the only trustworthy source for
+            // the rest of the session.
+            bulkMetadata.disable()
+            Self.logger.error(
+                "Bulk folder metadata disagreed with per-object metadata; disabling it for this session"
+            )
+            return nil
+        }
+
+        Self.logger.info(
+            "Loaded \(live.count) items with bulk folder metadata in \(Self.milliseconds(since: bulkStart)) ms"
+        )
+        var items: [MTPItem] = []
+        var handlesByName: [String: UInt32] = [:]
+        for entry in live {
+            items.append(entry.item)
+            handlesByName[entry.item.name] = entry.handle
+        }
+        return (items, handlesByName)
+    }
+
+    private struct BulkEntry {
+        let item: MTPItem
+        let handle: UInt32
+    }
+
+    /// Reads a few entries back through the per-object path this shim replaces.
+    /// A libmtp whose structure layout differs from the one the shim mirrors
+    /// returns plausible-looking values rather than an error, so the only real
+    /// defense is comparing against metadata read the slow, supported way.
+    private static func bulkResultsMatchPerObjectMetadata(
+        _ entries: [BulkEntry],
+        device: UnsafeMutablePointer<LIBMTP_mtpdevice_t>
+    ) -> Bool {
+        let sampleIndices = Set([0, entries.count / 2, entries.count - 1])
+        for index in sampleIndices.sorted() {
+            guard entries.indices.contains(index) else { continue }
+            let entry = entries[index]
+            guard let file = LIBMTP_Get_Filemetadata(device, entry.handle) else {
+                // The object disappeared between the two reads. That is normal
+                // on a live phone and says nothing about the layout.
+                LIBMTP_Clear_Errorstack(device)
+                continue
+            }
+            defer { LIBMTP_destroy_file_t(file) }
+
+            let name = file.pointee.filename.map { String(cString: $0) }
+            let isFolder = file.pointee.filetype == LIBMTP_FILETYPE_FOLDER
+            guard name == entry.item.name,
+                  isFolder == (entry.item.kind == .folder),
+                  isFolder || file.pointee.filesize == entry.item.size
+            else {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func bulkChildren(
+        from device: UnsafeMutablePointer<LIBMTP_mtpdevice_t>,
+        folderID: MTPItemID,
+        parentHandle: UInt32
+    ) -> [BulkEntry]? {
+        var metadata: UnsafeMutablePointer<macmtp_child_metadata_t>?
+        var count = 0
+        guard macmtp_get_folder_children_metadata(
+            device,
+            parentHandle,
+            &metadata,
+            &count
+        ) == 0 else {
+            return nil
+        }
+        defer { macmtp_free_folder_children_metadata(metadata, count) }
+        guard let metadata, count > 0 else { return [] }
+
+        return (0..<count).compactMap { index in
+            let value = metadata[index]
+            guard let filename = value.filename else { return nil }
+            let name = String(cString: filename)
+            guard !name.isEmpty else { return nil }
+            let isFolder = value.object_format == MACMTP_FORMAT_ASSOCIATION
+            return BulkEntry(
+                item: MTPItem(
+                    id: folderID.appending(name),
+                    storageID: folderID.storageID,
+                    parentID: folderID,
+                    name: name,
+                    kind: isFolder ? .folder : .file,
+                    size: isFolder ? nil : value.object_size
+                ),
+                handle: value.object_id
+            )
+        }
+    }
+
+    private static func makeItem(from file: LIBMTP_file_t, in folderID: MTPItemID) -> MTPItem? {
+        guard let name = file.filename.map({ String(cString: $0) }), !name.isEmpty else {
+            return nil
+        }
         let isFolder = file.filetype == LIBMTP_FILETYPE_FOLDER
 
         return MTPItem(
-            id: MTPItemID(objectID: file.item_id),
-            storageID: file.storage_id,
-            parentID: parentID,
+            id: folderID.appending(name),
+            storageID: folderID.storageID,
+            parentID: folderID,
             name: name,
             kind: isFolder ? .folder : .file,
             size: isFolder ? nil : file.filesize,
@@ -495,6 +522,10 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
                 ? Date(timeIntervalSince1970: TimeInterval(file.modificationdate))
                 : nil
         )
+    }
+
+    private static func milliseconds(since start: DispatchTime) -> Int {
+        Int((DispatchTime.now().uptimeNanoseconds &- start.uptimeNanoseconds) / 1_000_000)
     }
 
     fileprivate static func openDevice(
@@ -567,6 +598,34 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
     }
 }
 
+/// One folder's contents as read in the current session, with the handles that
+/// backed them at the time.
+private struct MTPDirectoryListing: Sendable {
+    let items: [MTPItem]
+    let handlesByName: [String: UInt32]
+}
+
+private final class MTPDirectoryListingCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var listingsByFolder: [MTPItemID: MTPDirectoryListing] = [:]
+
+    func listing(for folder: MTPItemID) -> MTPDirectoryListing? {
+        lock.withLock { listingsByFolder[folder] }
+    }
+
+    func store(_ listing: MTPDirectoryListing, for folder: MTPItemID) {
+        lock.withLock { listingsByFolder[folder] = listing }
+    }
+
+    func remove(_ folder: MTPItemID) {
+        _ = lock.withLock { listingsByFolder.removeValue(forKey: folder) }
+    }
+
+    func removeAll() {
+        lock.withLock { listingsByFolder.removeAll() }
+    }
+}
+
 private final class LibMTPDeviceSession: @unchecked Sendable {
     private let device: MTPDeviceDescriptor
 
@@ -600,20 +659,8 @@ private final class MTPDeviceHandleRegistry: @unchecked Sendable {
     static let shared = MTPDeviceHandleRegistry()
 
     private var handlesByDeviceID: [String: UnsafeMutablePointer<LIBMTP_mtpdevice_t>] = [:]
-    /// Containers listed in this device's session. Tracked here rather than on
-    /// the backend because it describes responder state tied to the handle,
-    /// which outlives any one extension instance.
-    private var listedContainersByDeviceID: [String: Set<MTPItemID>] = [:]
 
     private init() {}
-
-    func hasListed(_ container: MTPItemID, forDevice deviceID: String) -> Bool {
-        listedContainersByDeviceID[deviceID]?.contains(container) ?? false
-    }
-
-    func markListed(_ container: MTPItemID, forDevice deviceID: String) {
-        listedContainersByDeviceID[deviceID, default: []].insert(container)
-    }
 
     /// Must be called on the USB executor queue, which serializes all access.
     func handle(
@@ -624,7 +671,6 @@ private final class MTPDeviceHandleRegistry: @unchecked Sendable {
         }
         let handle = try LibMTPBackend.openDevice(matching: device)
         handlesByDeviceID[device.stableID] = handle
-        listedContainersByDeviceID[device.stableID] = []
         warmUp(handle, device: device)
         return handle
     }
@@ -637,17 +683,9 @@ private final class MTPDeviceHandleRegistry: @unchecked Sendable {
         // the first operation of a fresh uncached session.
         for storage in device.storages {
             var handles: UnsafeMutablePointer<UInt32>?
-            let count = LIBMTP_Get_Children(
-                handle,
-                storage.id,
-                UInt32.max,
-                &handles
-            )
+            let count = LIBMTP_Get_Children(handle, storage.id, UInt32.max, &handles)
             if count > 0, let handles {
                 free(handles)
-            }
-            if count >= 0 {
-                markListed(MTPItemID(storageID: storage.id), forDevice: device.stableID)
             }
             LIBMTP_Clear_Errorstack(handle)
         }
@@ -706,54 +744,6 @@ private final class MTPThumbnailSupport: @unchecked Sendable {
     }
 }
 
-private extension Array {
-    subscript(safe index: Int) -> Element? {
-        indices.contains(index) ? self[index] : nil
-    }
-}
-
-private final class MTPChildHandleCache: @unchecked Sendable {
-    private let lock = NSLock()
-    private var handlesByContainer: [MTPItemID: [UInt32]] = [:]
-
-    func handles(for container: MTPItemID) -> [UInt32]? {
-        lock.withLock { handlesByContainer[container] }
-    }
-
-    func store(_ handles: [UInt32], for container: MTPItemID) {
-        lock.withLock {
-            handlesByContainer[container] = handles
-        }
-    }
-
-    func removeAll() {
-        lock.withLock {
-            handlesByContainer.removeAll()
-        }
-    }
-}
-
-private final class MTPFolderSnapshotCache: @unchecked Sendable {
-    private let lock = NSLock()
-    private var itemsByFolder: [MTPItemID: [MTPItem]] = [:]
-
-    func items(for folder: MTPItemID) -> [MTPItem]? {
-        lock.withLock { itemsByFolder[folder] }
-    }
-
-    func store(_ items: [MTPItem], for folder: MTPItemID) {
-        lock.withLock { itemsByFolder[folder] = items }
-    }
-
-    func remove(for folder: MTPItemID) {
-        _ = lock.withLock { itemsByFolder.removeValue(forKey: folder) }
-    }
-
-    func removeAll() {
-        lock.withLock { itemsByFolder.removeAll() }
-    }
-}
-
 private final class MTPUSBExecutor: @unchecked Sendable {
     static let shared = MTPUSBExecutor()
 
@@ -795,7 +785,6 @@ private final class MTPUSBExecutor: @unchecked Sendable {
         func cancel() { lock.withLock { cancelled = true } }
     }
 }
-
 
 struct UnavailableMTPBackend: MTPBackend, Sendable {
     let detail: String

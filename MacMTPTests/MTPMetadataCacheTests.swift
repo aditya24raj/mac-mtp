@@ -29,8 +29,8 @@ final class MTPMetadataCacheTests: XCTestCase {
         XCTAssertNotNil(cache.item(for: MTPItemID(storageID: storageID)))
 
         // The most recently learned metadata is what Finder is browsing now.
-        XCTAssertNotNil(cache.item(for: MTPItemID(objectID: 1_019)))
-        XCTAssertNil(cache.item(for: MTPItemID(objectID: 1_000)))
+        XCTAssertNotNil(cache.item(for: fileID(index: 19)))
+        XCTAssertNil(cache.item(for: fileID(index: 0)))
     }
 
     func testLookupProtectsAnItemFromEviction() throws {
@@ -38,12 +38,12 @@ final class MTPMetadataCacheTests: XCTestCase {
         cache.merge((0..<9).map(makeFile(index:)))
 
         // Browsing this item makes it the most recently used entry.
-        XCTAssertNotNil(cache.item(for: MTPItemID(objectID: 1_000)))
+        XCTAssertNotNil(cache.item(for: fileID(index: 0)))
 
         cache.merge((9..<14).map(makeFile(index:)))
 
-        XCTAssertNotNil(cache.item(for: MTPItemID(objectID: 1_000)))
-        XCTAssertNil(cache.item(for: MTPItemID(objectID: 1_001)))
+        XCTAssertNotNil(cache.item(for: fileID(index: 0)))
+        XCTAssertNil(cache.item(for: fileID(index: 1)))
     }
 
     func testFlushedSnapshotIsReloadedByAFreshCache() throws {
@@ -54,7 +54,7 @@ final class MTPMetadataCacheTests: XCTestCase {
 
         // A relaunched extension must still resolve the container synchronously.
         let reloaded = makeCache()
-        let item = try XCTUnwrap(reloaded.item(for: MTPItemID(objectID: 1_007)))
+        let item = try XCTUnwrap(reloaded.item(for: fileID(index: 7)))
         XCTAssertEqual(item.name, "file-0007.txt")
         XCTAssertEqual(reloaded.rootItems().count, 1)
     }
@@ -89,9 +89,13 @@ final class MTPMetadataCacheTests: XCTestCase {
         )
     }
 
+    private func fileID(index: Int) -> MTPItemID {
+        MTPItemID(storageID: storageID).appending(String(format: "file-%04d.txt", index))
+    }
+
     private func makeFile(index: Int) -> MTPItem {
         MTPItem(
-            id: MTPItemID(objectID: UInt32(1_000 + index)),
+            id: fileID(index: index),
             storageID: storageID,
             parentID: MTPItemID(storageID: storageID),
             name: String(format: "file-%04d.txt", index),

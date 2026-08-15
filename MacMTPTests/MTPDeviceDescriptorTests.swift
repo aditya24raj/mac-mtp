@@ -98,9 +98,11 @@ final class MTPDeviceDescriptorTests: XCTestCase {
         XCTAssertNil(
             try registry.device(forDomainIdentifier: "dev.mac-mtp.device.mtp-missing")
         )
+        // Versioned so snapshots written when items were identified by MTP
+        // object handle are discarded rather than read back as paths.
         XCTAssertEqual(
             registry.metadataSnapshotURL(for: descriptor).lastPathComponent,
-            descriptor.stableID + ".json"
+            descriptor.stableID + "-v2.json"
         )
     }
 

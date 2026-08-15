@@ -38,11 +38,4 @@ struct MTPItem: Codable, Hashable, Sendable {
         self.modificationDate = modificationDate
     }
 
-    var objectID: UInt32? {
-        id.objectID
-    }
-
-    var parentObjectID: UInt32? {
-        parentID?.objectID
-    }
 }

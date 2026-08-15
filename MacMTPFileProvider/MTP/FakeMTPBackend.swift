@@ -11,12 +11,12 @@ struct FakeMTPBackend: MTPBackend, Sendable {
 
     enum FixtureIDs {
         static let internalStorage = MTPItemID(storageID: 0x0001_0001)
-        static let dcim = MTPItemID(objectID: 0x0000_002a)
-        static let camera = MTPItemID(objectID: 0x0000_002b)
-        static let download = MTPItemID(objectID: 0x0000_002c)
-        static let image1 = MTPItemID(objectID: 0x0000_03e9)
-        static let image2 = MTPItemID(objectID: 0x0000_03ea)
-        static let hello = MTPItemID(objectID: 0x0000_07d1)
+        static let dcim = internalStorage.appending("DCIM")
+        static let camera = dcim.appending("Camera")
+        static let download = internalStorage.appending("Download")
+        static let image1 = camera.appending("IMG_0001.jpg")
+        static let image2 = camera.appending("IMG_0002.jpg")
+        static let hello = download.appending("hello.txt")
     }
 
     static let helloText = helloText(for: .pixel)

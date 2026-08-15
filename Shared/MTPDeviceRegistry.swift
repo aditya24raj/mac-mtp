@@ -61,8 +61,11 @@ struct MTPDeviceRegistry: Sendable {
     }
 
     func metadataSnapshotURL(for device: MTPDeviceDescriptor) -> URL {
+        // v2 identifies items by path. Earlier snapshots stored MTP object
+        // handles, which this device renumbers and reuses, so they must be
+        // discarded rather than read.
         directoryURL
             .appendingPathComponent("Metadata", isDirectory: true)
-            .appendingPathComponent(device.stableID + ".json", isDirectory: false)
+            .appendingPathComponent(device.stableID + "-v2.json", isDirectory: false)
     }
 }

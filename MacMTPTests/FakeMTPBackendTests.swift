@@ -80,7 +80,7 @@ final class FakeMTPBackendTests: XCTestCase {
         XCTAssertEqual(hello.storageID, 0x0001_0001)
     }
 
-    func testIdentifiersAreStableAndPathIndependent() throws {
+    func testIdentifiersAreStableAndIndependentOfObjectHandles() throws {
         let identifiers = [
             FakeMTPBackend.FixtureIDs.internalStorage,
             FakeMTPBackend.FixtureIDs.dcim,
@@ -93,18 +93,29 @@ final class FakeMTPBackendTests: XCTestCase {
 
         XCTAssertEqual(Set(identifiers).count, identifiers.count)
         for identifier in identifiers {
-            XCTAssertFalse(identifier.rawValue.contains("/"))
             XCTAssertEqual(MTPItemID(rawValue: identifier.rawValue), identifier)
+            // Nothing device-assigned may appear in an identifier: this device
+            // renumbers object handles and reuses them for other objects.
+            XCTAssertFalse(identifier.rawValue.hasPrefix("object:"))
         }
 
-        XCTAssertNil(MTPItemID(rawValue: "/DCIM/Camera/IMG_0001.jpg"))
-        XCTAssertNil(MTPItemID(rawValue: "object:not-hex"))
-        XCTAssertNil(MTPItemID(fileProviderIdentifier: "object:2a"))
-        XCTAssertNil(MTPItemID(fileProviderIdentifier: "object:0000002A"))
         XCTAssertEqual(
-            MTPItemID(fileProviderIdentifier: "object:0000002a"),
-            FakeMTPBackend.FixtureIDs.dcim
+            FakeMTPBackend.FixtureIDs.hello.rawValue,
+            "path:00010001/Download/hello.txt"
         )
+        XCTAssertEqual(FakeMTPBackend.FixtureIDs.hello.parent, FakeMTPBackend.FixtureIDs.download)
+        XCTAssertEqual(FakeMTPBackend.FixtureIDs.internalStorage.parent, nil)
+
+        // A filename may contain the escape character, so encoding round-trips.
+        let awkward = FakeMTPBackend.FixtureIDs.camera.appending("100%_real/fake.jpg")
+        XCTAssertEqual(MTPItemID(rawValue: awkward.rawValue), awkward)
+        XCTAssertEqual(awkward.name, "100%_real/fake.jpg")
+
+        XCTAssertNil(MTPItemID(rawValue: "/DCIM/Camera/IMG_0001.jpg"))
+        XCTAssertNil(MTPItemID(rawValue: "path:not-hex/DCIM"))
+        XCTAssertNil(MTPItemID(rawValue: "path:00010001"))
+        XCTAssertNil(MTPItemID(rawValue: "object:0000002a"))
+        XCTAssertNil(MTPItemID(fileProviderIdentifier: "storage:1"))
     }
 
     func testRepeatedEnumerationReturnsTheSameItemsWithoutDuplicates() async throws {
@@ -141,9 +152,9 @@ final class FakeMTPBackendTests: XCTestCase {
         let backend = FakeMTPBackend()
         let image = try await backend.item(for: FakeMTPBackend.FixtureIDs.image1)
 
-        XCTAssertEqual(image.id.rawValue, "object:000003e9")
-        XCTAssertEqual(image.objectID, 0x0000_03e9)
-        XCTAssertEqual(image.parentObjectID, 0x0000_002b)
+        XCTAssertEqual(image.id.rawValue, "path:00010001/DCIM/Camera/IMG_0001.jpg")
+        XCTAssertEqual(image.id.parent, FakeMTPBackend.FixtureIDs.camera)
+        XCTAssertEqual(image.id.name, "IMG_0001.jpg")
         XCTAssertEqual(image.kind, .file)
         XCTAssertNotNil(image.size)
     }
@@ -241,7 +252,7 @@ final class FakeMTPBackendTests: XCTestCase {
 
     func testSemanticErrorsAreReported() async throws {
         let backend = FakeMTPBackend()
-        let unknown = MTPItemID(objectID: 0xffff_ffff)
+        let unknown = FakeMTPBackend.FixtureIDs.camera.appending("missing.jpg")
 
         do {
             _ = try await backend.item(for: unknown)

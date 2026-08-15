@@ -206,7 +206,7 @@ private struct LargeFolderBackend: MTPBackend, Sendable {
 
     init(itemCount: Int) {
         let storageID: UInt32 = 0x0001_0001
-        let containerID = MTPItemID(objectID: 900)
+        let containerID = MTPItemID(storageID: storageID).appending("Large")
         container = MTPItem(
             id: containerID,
             storageID: storageID,
@@ -217,7 +217,7 @@ private struct LargeFolderBackend: MTPBackend, Sendable {
         )
         items = (0..<itemCount).map { index in
             MTPItem(
-                id: MTPItemID(objectID: UInt32(1_000 + index)),
+                id: containerID.appending(String(format: "file-%04d.txt", index)),
                 storageID: storageID,
                 parentID: containerID,
                 name: String(format: "file-%04d.txt", index),
