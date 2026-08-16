@@ -6,7 +6,8 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
     /// by an older build expire instead of being misread.
     private static let anchorVersion = 6
     /// How many items a folder's first enumeration reports before it claims to
-    /// have finished.
+    /// have finished, for a folder too large to report whole. See
+    /// `completeFolderLimit` for the smaller ones, which never reach this.
     ///
     /// fileproviderd commits the pass as a unit and Finder draws nothing until
     /// it has, so this number, not the folder's size, is what the window waits
@@ -20,6 +21,30 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
     /// Everything else belongs on the cheap path. Ten read as a folder that
     /// held ten things; five reads as a folder that has started arriving.
     private static let firstChunkSize = 5
+    /// The largest folder still reported complete by its first enumeration.
+    ///
+    /// Withholding items is only worth what it saves, and below this size it
+    /// saves nothing. MTP takes no offset or limit, so the whole folder has
+    /// already been read off the device by the time the first chunk is sliced
+    /// out of it. What withholding costs is that the folder then arrives as two
+    /// commits instead of one, and Finder paints those on its own schedule: a
+    /// 26-entry storage root opened cold showed one folder and then sat for two
+    /// to three seconds before the rest appeared.
+    ///
+    /// The delay is not the change feed's round trip, which was measured on
+    /// that same open at 55 ms — five items handed over 94 ms into the
+    /// enumeration, the other twenty-one at 150 ms, every one of them persisted
+    /// by fileproviderd within 400 ms. Nothing after that is the provider's.
+    /// Only the number of commits is, and a folder this size needs one.
+    ///
+    /// What the first pass costs is a per-item persist job at userInitiated
+    /// priority, timed on that open at 9 to 15 ms each, which matches the
+    /// fixture rig's 8.8 ms and not the roughly 50 ms read off a camera folder
+    /// mid-fill — a folder small enough to qualify starts no fill, so nothing
+    /// competes with its pass. Thirty items is therefore a third of a second of
+    /// blank window at worst, and it covers the storage roots this is for,
+    /// measured at 22 and 26 entries.
+    private static let completeFolderLimit = 30
     /// How many items each working-set change batch carries.
     ///
     /// Finder coalesces its redraws, so this is not the granularity anyone
@@ -295,10 +320,20 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
             throw FileProviderSupport.noSuchItem(containerIdentifier)
         }
 
-        let chunk = try await backend.childrenPage(of: itemID, offset: 0, limit: firstChunkSize)
+        // Asked for at the size that decides whether this folder needs the
+        // change feed at all. Reading further into a listing already in memory
+        // is free, and a folder that ends inside it is reported whole.
+        let chunk = try await backend.childrenPage(
+            of: itemID,
+            offset: 0,
+            limit: completeFolderLimit
+        )
+        guard chunk.nextOffset != nil else {
+            return ChunkResult(items: chunk.items, remainder: nil)
+        }
         return ChunkResult(
-            items: chunk.items,
-            remainder: chunk.nextOffset.map { Remainder(folder: itemID, resumeAt: $0) }
+            items: Array(chunk.items.prefix(firstChunkSize)),
+            remainder: Remainder(folder: itemID, resumeAt: firstChunkSize)
         )
     }
 

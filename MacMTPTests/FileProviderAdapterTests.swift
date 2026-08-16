@@ -241,6 +241,36 @@ final class FileProviderAdapterTests: XCTestCase {
         XCTAssertEqual(backend.childrenPageCallCount, 1)
     }
 
+    /// A storage root is this shape: bigger than the streaming chunk, small
+    /// enough that the change feed's round trip would be the whole delay a
+    /// person sees. Twenty-five stands in for the 22 and 26 measured on a
+    /// Pixel 6a.
+    func testFolderTooSmallToStreamArrivesWholeInOnePass() async throws {
+        let itemCount = 25
+        let backend = LargeFolderBackend(itemCount: itemCount)
+        let remainders = FolderRemainderQueue()
+        let folder = FileProviderEnumerator(
+            containerIdentifier: NSFileProviderItemIdentifier(
+                backend.container.id.fileProviderIdentifier
+            ),
+            backend: backend,
+            remainders: remainders
+        )
+
+        let snapshot = await enumerate(folder, description: "storage-root-sized folder")
+        XCTAssertNil(snapshot.error)
+        XCTAssertEqual(snapshot.items.count, itemCount)
+        XCTAssertEqual(
+            snapshot.items.map(\.itemIdentifier.rawValue),
+            backend.items.map { $0.id.fileProviderIdentifier }
+        )
+        XCTAssertTrue(
+            remainders.isEmpty,
+            "a folder this size must not owe the working set a round trip"
+        )
+        XCTAssertEqual(backend.childrenPageCallCount, 1)
+    }
+
     func testUnreadableSyncAnchorExpires() async {
         let enumerator = FileProviderEnumerator(
             containerIdentifier: .workingSet,
