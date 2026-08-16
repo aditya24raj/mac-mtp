@@ -275,6 +275,22 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
             throw MTPBackendError.itemNotFound(folderID)
         }
 
+        // A large folder is served from the bulk read alone. Confirming it
+        // against the device's own child list measured 1420 ms on a 1918-item
+        // folder, on top of the bulk read's own 1197 ms, and Finder had nothing
+        // to paint until both had finished. The confirmation still happens; it
+        // just no longer runs in front of the first items.
+        if let entries = try await bulkEntries(of: folderID, parentHandle: folderHandle),
+           entries.count >= Self.bulkFolderThreshold {
+            let listing = storeListing(from: entries, for: folderID)
+            confirmBulkListing(entries, of: folderID, parentHandle: folderHandle)
+            return listing
+        }
+
+        // Below the threshold per-object metadata is both cheap and the more
+        // trustworthy of the two, so a small folder still takes this path. It
+        // pays for a discarded bulk read to get here, which is proportional to
+        // a folder that is by definition small.
         let listingStart = DispatchTime.now()
         let storageID = folderID.storageID
         let handles = try await session.perform { device in
@@ -288,32 +304,31 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
             "Listed \(handles.count) child handles in \(Self.milliseconds(since: listingStart)) ms"
         )
 
-        var items: [MTPItem]
-        var handlesByName: [String: UInt32] = [:]
-
-        if let bulk = try await bulkListing(
-            folderID: folderID,
-            folderHandle: folderHandle,
-            handles: handles
-        ) {
-            items = bulk.items
-            handlesByName = bulk.handlesByName
-        } else {
-            let perItemStart = DispatchTime.now()
-            let read = try await session.perform { device in
-                Self.perObjectItems(
-                    handles: handles,
-                    folderID: folderID,
-                    device: device
-                )
-            }
-            Self.logger.info(
-                "Read \(read.items.count) items with per-object metadata in \(Self.milliseconds(since: perItemStart)) ms"
+        let perItemStart = DispatchTime.now()
+        let read = try await session.perform { device in
+            Self.perObjectItems(
+                handles: handles,
+                folderID: folderID,
+                device: device
             )
-            items = read.items
-            handlesByName = read.handlesByName
         }
+        Self.logger.info(
+            "Read \(read.items.count) items with per-object metadata in \(Self.milliseconds(since: perItemStart)) ms"
+        )
+        return storeListing(
+            items: read.items,
+            handlesByName: read.handlesByName,
+            for: folderID
+        )
+    }
 
+    @discardableResult
+    private func storeListing(
+        items: [MTPItem],
+        handlesByName: [String: UInt32],
+        for folderID: MTPItemID
+    ) -> MTPDirectoryListing {
+        var items = items
         items.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         let listing = MTPDirectoryListing(items: items, handlesByName: handlesByName)
         listings.store(listing, for: folderID)
@@ -321,6 +336,81 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
             cache.merge(items)
         }
         return listing
+    }
+
+    @discardableResult
+    private func storeListing(
+        from entries: [BulkEntry],
+        for folderID: MTPItemID
+    ) -> MTPDirectoryListing {
+        var handlesByName: [String: UInt32] = [:]
+        for entry in entries {
+            handlesByName[entry.item.name] = entry.handle
+        }
+        return storeListing(
+            items: entries.map(\.item),
+            handlesByName: handlesByName,
+            for: folderID
+        )
+    }
+
+    /// Checks a served bulk listing against the device's own list of children.
+    ///
+    /// This runs after the folder has been published, so a disagreement is
+    /// corrected rather than prevented. The stored listing is replaced straight
+    /// away, which matters while a folder is still streaming its remainder: the
+    /// offsets it resumes from keep indexing something at least as complete.
+    /// Finder shows the corrected contents the next time it enumerates.
+    private func confirmBulkListing(
+        _ entries: [BulkEntry],
+        of folderID: MTPItemID,
+        parentHandle: UInt32
+    ) {
+        let storageID = folderID.storageID
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let handles = try await session.perform { device in
+                    try Self.childHandles(
+                        storageID: storageID,
+                        parentHandle: parentHandle,
+                        device: device
+                    )
+                }
+                let live = Set(handles)
+                let served = Set(entries.map(\.handle))
+                let missing = live.subtracting(served).count
+                let invented = served.subtracting(live).count
+                // A phone in use gains and loses objects between two reads, so
+                // a small difference says nothing about how bulk was read.
+                let tolerance = max(3, handles.count / 100)
+                guard missing > tolerance || invented > tolerance else { return }
+
+                Self.logger.error(
+                    "Bulk metadata for \(folderID.rawValue, privacy: .public) missed \(missing) and invented \(invented) of \(handles.count) children; re-reading per object"
+                )
+                bulkMetadata.disable()
+                let read = try await session.perform { device in
+                    Self.perObjectItems(
+                        handles: handles,
+                        folderID: folderID,
+                        device: device
+                    )
+                }
+                storeListing(
+                    items: read.items,
+                    handlesByName: read.handlesByName,
+                    for: folderID
+                )
+            } catch {
+                // Best effort. What is on screen came from a live read of the
+                // device, so failing to double-check it is not a reason to take
+                // it away.
+                Self.logger.notice(
+                    "Could not confirm bulk metadata for \(folderID.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                )
+            }
+        }
     }
 
     /// The current handle for an item, discovered by listing its parent.
@@ -417,43 +507,35 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         return (items, handlesByName)
     }
 
-    private func bulkListing(
-        folderID: MTPItemID,
-        folderHandle: UInt32,
-        handles: [UInt32]
-    ) async throws -> (items: [MTPItem], handlesByName: [String: UInt32])? {
-        guard bulkMetadata.isEnabled, handles.count >= Self.bulkFolderThreshold else {
-            return nil
-        }
+    /// Reads a whole folder's metadata in one device operation, or `nil` when
+    /// this device or this build cannot be trusted with it.
+    private func bulkEntries(
+        of folderID: MTPItemID,
+        parentHandle: UInt32
+    ) async throws -> [BulkEntry]? {
+        guard bulkMetadata.isEnabled else { return nil }
 
         let bulkStart = DispatchTime.now()
         // MTP reports objects directly inside a storage with parent object 0,
         // so a storage root is queryable the same way.
-        let queryHandle = folderID.kind == .storage ? 0 : folderHandle
-        guard let bulk = try await session.perform({ device in
+        let queryHandle = folderID.kind == .storage ? 0 : parentHandle
+        guard let entries = try await session.perform({ device in
             Self.bulkChildren(from: device, folderID: folderID, parentHandle: queryHandle)
         }) else {
             Self.logger.notice("Device rejected bulk folder metadata; using per-item fallback")
             return nil
         }
 
-        let liveHandles = Set(handles)
-        let live = bulk.filter { liveHandles.contains($0.handle) }
-        let maximumMissing = max(3, handles.count / 100)
-        guard handles.count - live.count <= maximumMissing else {
-            Self.logger.notice(
-                "Rejected incomplete bulk folder metadata: \(live.count) of \(handles.count) handles"
-            )
-            return nil
-        }
-
+        // Three sampled objects, so this one stays on the interactive path.
+        // Wrong-but-plausible values mean this build is misreading libmtp's
+        // layout, and that must never reach the user even once: unlike a
+        // miscounted folder it cannot be spotted and corrected afterwards.
         let isConsistent = try await session.perform { device in
-            Self.bulkResultsMatchPerObjectMetadata(live, device: device)
+            Self.bulkResultsMatchPerObjectMetadata(entries, device: device)
         }
         guard isConsistent else {
-            // Wrong-but-plausible values mean this build is misreading libmtp's
-            // layout. Per-object metadata is the only trustworthy source for
-            // the rest of the session.
+            // Per-object metadata is the only trustworthy source for the rest
+            // of the session.
             bulkMetadata.disable()
             Self.logger.error(
                 "Bulk folder metadata disagreed with per-object metadata; disabling it for this session"
@@ -462,18 +544,12 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         }
 
         Self.logger.info(
-            "Loaded \(live.count) items with bulk folder metadata in \(Self.milliseconds(since: bulkStart)) ms"
+            "Loaded \(entries.count) items with bulk folder metadata in \(Self.milliseconds(since: bulkStart)) ms"
         )
-        var items: [MTPItem] = []
-        var handlesByName: [String: UInt32] = [:]
-        for entry in live {
-            items.append(entry.item)
-            handlesByName[entry.item.name] = entry.handle
-        }
-        return (items, handlesByName)
+        return entries
     }
 
-    private struct BulkEntry {
+    private struct BulkEntry: Sendable {
         let item: MTPItem
         let handle: UInt32
     }
