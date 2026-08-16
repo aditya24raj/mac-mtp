@@ -78,7 +78,10 @@ final class FileProviderAdapterTests: XCTestCase {
         )
     }
 
-    func testWorkingSetEnumeratesFullUniqueTreeWithCorrectParents() async {
+    func testWorkingSetPublishesOnlyStorageRoots() async {
+        // Publishing the whole tree makes fileproviderd ingest every item at
+        // connect, which both delays interactive requests on a real device and
+        // hides what folder browsing actually costs.
         let enumerator = FileProviderEnumerator(
             containerIdentifier: .workingSet,
             backend: FakeMTPBackend()
@@ -88,29 +91,11 @@ final class FileProviderAdapterTests: XCTestCase {
         XCTAssertNil(snapshot.error)
         XCTAssertEqual(snapshot.finishCount, 1)
         XCTAssertNil(snapshot.nextPage)
-        XCTAssertEqual(snapshot.items.count, 7)
-        XCTAssertEqual(Set(snapshot.items.map(\.itemIdentifier)).count, 7)
-
-        let itemsByIdentifier = Dictionary(
-            uniqueKeysWithValues: snapshot.items.map { ($0.itemIdentifier, $0) }
+        XCTAssertEqual(
+            snapshot.items.map(\.itemIdentifier),
+            [providerIdentifier(FakeMTPBackend.FixtureIDs.internalStorage)]
         )
-        let expectedParents: [MTPItemID: NSFileProviderItemIdentifier] = [
-            FakeMTPBackend.FixtureIDs.internalStorage: .rootContainer,
-            FakeMTPBackend.FixtureIDs.dcim: providerIdentifier(FakeMTPBackend.FixtureIDs.internalStorage),
-            FakeMTPBackend.FixtureIDs.download: providerIdentifier(FakeMTPBackend.FixtureIDs.internalStorage),
-            FakeMTPBackend.FixtureIDs.camera: providerIdentifier(FakeMTPBackend.FixtureIDs.dcim),
-            FakeMTPBackend.FixtureIDs.image1: providerIdentifier(FakeMTPBackend.FixtureIDs.camera),
-            FakeMTPBackend.FixtureIDs.image2: providerIdentifier(FakeMTPBackend.FixtureIDs.camera),
-            FakeMTPBackend.FixtureIDs.hello: providerIdentifier(FakeMTPBackend.FixtureIDs.download),
-        ]
-
-        for (itemID, expectedParent) in expectedParents {
-            guard let item = itemsByIdentifier[providerIdentifier(itemID)] else {
-                XCTFail("Missing working-set item \(itemID.fileProviderIdentifier)")
-                continue
-            }
-            XCTAssertEqual(item.parentItemIdentifier, expectedParent)
-        }
+        XCTAssertEqual(snapshot.items.first?.parentItemIdentifier, .rootContainer)
     }
 
     func testInvalidIdentifierEnumerationFinishesWithNoSuchItem() async throws {
@@ -130,54 +115,177 @@ final class FileProviderAdapterTests: XCTestCase {
         XCTAssertEqual(nsError.code, NSFileProviderError.noSuchItem.rawValue)
     }
 
-    func testLargeFolderEnumerationReturnsBoundedStablePages() async throws {
-        // Deliberately larger than any sensible page size so that continuation
-        // is exercised. The assertions describe the paging contract rather than
-        // a specific page size, which is a tuning decision.
+    func testLargeFolderReportsShortThenStreamsTheRestThroughTheWorkingSet() async throws {
+        // Deliberately larger than any sensible first chunk so that the change
+        // feed is exercised. The assertions describe the streaming contract
+        // rather than specific chunk sizes, which are tuning decisions.
         let itemCount = 1_250
         let backend = LargeFolderBackend(itemCount: itemCount)
-        let enumerator = FileProviderEnumerator(
+        let remainders = FolderRemainderQueue()
+        let folder = FileProviderEnumerator(
             containerIdentifier: NSFileProviderItemIdentifier(
                 backend.container.id.fileProviderIdentifier
             ),
-            backend: backend
+            backend: backend,
+            remainders: remainders
+        )
+        // A separate instance, as macOS creates it: the remainder queue is the
+        // only thing the two share.
+        let workingSet = FileProviderEnumerator(
+            containerIdentifier: .workingSet,
+            backend: backend,
+            remainders: remainders
         )
 
-        var page: NSFileProviderPage? = NSFileProviderPage(
-            rawValue: NSFileProviderPage.initialPageSortedByName as Data
+        // Finder only paints a finished pass, so the first pass has to end even
+        // though it is short.
+        let first = await enumerate(folder, description: "first chunk")
+        XCTAssertEqual(first.finishCount, 1)
+        XCTAssertNil(first.nextPage)
+        XCTAssertNil(first.error)
+        XCTAssertGreaterThan(first.items.count, 0)
+        XCTAssertLessThan(
+            first.items.count,
+            itemCount,
+            "expected the first pass to report the folder short"
         )
-        var snapshots: [EnumerationSnapshot] = []
+        XCTAssertFalse(remainders.isEmpty, "the withheld items must be queued for the working set")
 
-        while let currentPage = page {
-            let snapshot = await enumerate(
-                enumerator,
-                description: "large folder page \(snapshots.count)",
-                startingAt: currentPage
+        var anchor = try await syncAnchor(of: workingSet)
+        var batches: [ChangeSnapshot] = []
+
+        while true {
+            let batch = await enumerateChanges(
+                workingSet,
+                description: "change batch \(batches.count)",
+                from: anchor
             )
-            snapshots.append(snapshot)
-            page = snapshot.nextPage
-            // Guards against a page token that never advances.
-            XCTAssertLessThan(snapshots.count, 100, "enumeration did not terminate")
-            if snapshots.count >= 100 { break }
+            batches.append(batch)
+            XCTAssertNil(batch.error)
+            let next = try XCTUnwrap(batch.anchor)
+            XCTAssertNotEqual(next, anchor, "the anchor must advance with each batch")
+            anchor = next
+            guard batch.moreComing else { break }
+            XCTAssertLessThan(batches.count, 100, "change streaming did not terminate")
+            if batches.count >= 100 { break }
         }
 
-        XCTAssertGreaterThan(snapshots.count, 1, "expected the folder to be paged")
-        XCTAssertNil(snapshots.last?.nextPage)
-        XCTAssertTrue(snapshots.allSatisfy { $0.finishCount == 1 && $0.error == nil })
+        XCTAssertGreaterThan(batches.count, 1, "expected the remainder to arrive in batches")
+        XCTAssertTrue(batches.allSatisfy { $0.finishCount == 1 })
+        XCTAssertTrue(remainders.isEmpty, "a fully streamed folder must be retired")
 
-        // Every page but the last is full, and none exceeds that size.
-        let pageSize = try XCTUnwrap(snapshots.first?.items.count)
-        XCTAssertTrue(snapshots.dropLast().allSatisfy { $0.items.count == pageSize })
-        XCTAssertTrue(snapshots.allSatisfy { $0.items.count <= pageSize })
-
-        let identifiers = snapshots.flatMap { $0.items.map(\.itemIdentifier) }
+        let identifiers = (first.items + batches.flatMap(\.items)).map(\.itemIdentifier)
         XCTAssertEqual(identifiers.count, itemCount)
         XCTAssertEqual(Set(identifiers).count, identifiers.count)
         XCTAssertEqual(
             identifiers.map(\.rawValue),
             backend.items.map { $0.id.fileProviderIdentifier },
-            "pages must cover the folder in a stable order"
+            "the first chunk and the change batches must cover the folder in a stable order"
         )
+
+        // Items arrive as working-set changes but have to land in the folder.
+        let folderIdentifier = NSFileProviderItemIdentifier(
+            backend.container.id.fileProviderIdentifier
+        )
+        XCTAssertTrue(
+            batches.flatMap(\.items).allSatisfy { $0.parentItemIdentifier == folderIdentifier }
+        )
+
+        // Nothing is owed once the queue drains.
+        let settled = await enumerateChanges(workingSet, description: "settled", from: anchor)
+        XCTAssertTrue(settled.items.isEmpty)
+        XCTAssertFalse(settled.moreComing)
+    }
+
+    func testSmallFolderEnumerationLeavesNothingOwed() async throws {
+        let backend = LargeFolderBackend(itemCount: 3)
+        let remainders = FolderRemainderQueue()
+        let folder = FileProviderEnumerator(
+            containerIdentifier: NSFileProviderItemIdentifier(
+                backend.container.id.fileProviderIdentifier
+            ),
+            backend: backend,
+            remainders: remainders
+        )
+
+        let snapshot = await enumerate(folder, description: "small folder")
+        XCTAssertEqual(snapshot.items.count, 3)
+        XCTAssertTrue(remainders.isEmpty)
+
+        // A folder that fitted in one pass must not cost a second read; on a
+        // real device that is a wasted USB round trip.
+        let workingSet = FileProviderEnumerator(
+            containerIdentifier: .workingSet,
+            backend: backend,
+            remainders: remainders
+        )
+        let batch = await enumerateChanges(
+            workingSet,
+            description: "small folder changes",
+            from: try await syncAnchor(of: workingSet)
+        )
+        XCTAssertTrue(batch.items.isEmpty)
+        XCTAssertFalse(batch.moreComing)
+        XCTAssertEqual(backend.childrenPageCallCount, 1)
+    }
+
+    func testUnreadableSyncAnchorExpires() async {
+        let enumerator = FileProviderEnumerator(
+            containerIdentifier: .workingSet,
+            backend: LargeFolderBackend(itemCount: 3)
+        )
+
+        let batch = await enumerateChanges(
+            enumerator,
+            description: "stale anchor",
+            from: NSFileProviderSyncAnchor(rawValue: Data("metadata-snapshot-v4".utf8))
+        )
+        let nsError = batch.error as NSError?
+        XCTAssertEqual(nsError?.domain, NSFileProviderErrorDomain)
+        XCTAssertEqual(nsError?.code, NSFileProviderError.syncAnchorExpired.rawValue)
+    }
+
+    func testAFolderThatCannotBeReadIsRetiredInsteadOfBlockingTheQueue() async throws {
+        let remainders = FolderRemainderQueue()
+        let unreadable = MTPItemID(storageID: 0x0001_0001).appending("Gone")
+        remainders.arm(unreadable, resumeAt: 100)
+        let workingSet = FileProviderEnumerator(
+            containerIdentifier: .workingSet,
+            backend: LargeFolderBackend(itemCount: 3),
+            remainders: remainders
+        )
+
+        let batch = await enumerateChanges(
+            workingSet,
+            description: "unreadable folder",
+            from: try await syncAnchor(of: workingSet)
+        )
+        XCTAssertNil(batch.error, "one bad folder must not fail the working set")
+        XCTAssertTrue(batch.items.isEmpty)
+        XCTAssertFalse(batch.moreComing)
+        XCTAssertTrue(remainders.isEmpty)
+    }
+
+    private func syncAnchor(
+        of enumerator: FileProviderEnumerator
+    ) async throws -> NSFileProviderSyncAnchor {
+        let anchor: NSFileProviderSyncAnchor? = await withCheckedContinuation { continuation in
+            enumerator.currentSyncAnchor { continuation.resume(returning: $0) }
+        }
+        return try XCTUnwrap(anchor)
+    }
+
+    private func enumerateChanges(
+        _ enumerator: FileProviderEnumerator,
+        description: String,
+        from anchor: NSFileProviderSyncAnchor
+    ) async -> ChangeSnapshot {
+        let completion = expectation(description: description)
+        let observer = ChangeObserverSpy(completion: completion)
+
+        enumerator.enumerateChanges(for: observer, from: anchor)
+        await fulfillment(of: [completion], timeout: 2)
+        return observer.snapshot
     }
 
     private func enumerate(
@@ -203,6 +311,9 @@ final class FileProviderAdapterTests: XCTestCase {
 private struct LargeFolderBackend: MTPBackend, Sendable {
     let container: MTPItem
     let items: [MTPItem]
+    private let childrenPageCalls = CallCounter()
+
+    var childrenPageCallCount: Int { childrenPageCalls.value }
 
     init(itemCount: Int) {
         let storageID: UInt32 = 0x0001_0001
@@ -239,6 +350,23 @@ private struct LargeFolderBackend: MTPBackend, Sendable {
         return items
     }
 
+    // Mirrors the protocol's default slicing so that reads can be counted; a
+    // spurious read is the cost this design has to avoid on a real device.
+    func childrenPage(
+        of itemID: MTPItemID,
+        offset: Int,
+        limit: Int
+    ) async throws -> MTPItemPage {
+        childrenPageCalls.increment()
+        guard itemID == container.id else { throw MTPBackendError.itemNotFound(itemID) }
+        let safeOffset = min(max(0, offset), items.count)
+        let end = min(items.count, safeOffset + max(1, limit))
+        return MTPItemPage(
+            items: Array(items[safeOffset..<end]),
+            nextOffset: end < items.count ? end : nil
+        )
+    }
+
     func item(for id: MTPItemID) async throws -> MTPItem {
         guard let item = cachedItem(for: id) else { throw MTPBackendError.itemNotFound(id) }
         return item
@@ -250,6 +378,85 @@ private struct LargeFolderBackend: MTPBackend, Sendable {
         progress: MTPTransferProgress?
     ) async throws {
         throw MTPBackendError.contentsUnavailable(id)
+    }
+}
+
+private final class CallCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    var value: Int { lock.withLock { count } }
+
+    func increment() {
+        lock.withLock { count += 1 }
+    }
+}
+
+private struct ChangeSnapshot {
+    let items: [any NSFileProviderItem]
+    let finishCount: Int
+    let anchor: NSFileProviderSyncAnchor?
+    let moreComing: Bool
+    let error: (any Error)?
+}
+
+private final class ChangeObserverSpy: NSObject, NSFileProviderChangeObserver,
+    @unchecked Sendable
+{
+    private let lock = NSLock()
+    private let completion: XCTestExpectation
+    private var recordedItems: [any NSFileProviderItem] = []
+    private var recordedFinishCount = 0
+    private var recordedAnchor: NSFileProviderSyncAnchor?
+    private var recordedMoreComing = false
+    private var recordedError: (any Error)?
+
+    init(completion: XCTestExpectation) {
+        self.completion = completion
+        super.init()
+    }
+
+    func didUpdate(_ updatedItems: [any NSFileProviderItem]) {
+        lock.lock()
+        recordedItems.append(contentsOf: updatedItems)
+        lock.unlock()
+    }
+
+    func didDeleteItems(withIdentifiers deletedItemIdentifiers: [NSFileProviderItemIdentifier]) {}
+
+    func finishEnumeratingChanges(
+        upTo anchor: NSFileProviderSyncAnchor,
+        moreComing: Bool
+    ) {
+        lock.lock()
+        recordedFinishCount += 1
+        recordedAnchor = anchor
+        recordedMoreComing = moreComing
+        let shouldFulfill = recordedFinishCount == 1
+        lock.unlock()
+
+        if shouldFulfill {
+            completion.fulfill()
+        }
+    }
+
+    func finishEnumeratingWithError(_ error: any Error) {
+        lock.lock()
+        recordedError = error
+        lock.unlock()
+        completion.fulfill()
+    }
+
+    var snapshot: ChangeSnapshot {
+        lock.lock()
+        defer { lock.unlock() }
+        return ChangeSnapshot(
+            items: recordedItems,
+            finishCount: recordedFinishCount,
+            anchor: recordedAnchor,
+            moreComing: recordedMoreComing,
+            error: recordedError
+        )
     }
 }
 

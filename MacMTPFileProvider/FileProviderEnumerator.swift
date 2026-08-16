@@ -2,26 +2,44 @@
 import Foundation
 
 final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @unchecked Sendable {
-    private static let anchor = NSFileProviderSyncAnchor(Data("metadata-snapshot-v4".utf8))
-    /// Each page costs a round trip through fileproviderd that measured around
-    /// 200 ms on a 1916-item camera folder, while producing the page itself
-    /// takes about 2 ms from the in-memory folder snapshot. Fewer, larger pages
-    /// is therefore strictly better here; the cap only keeps a single XPC
-    /// response bounded for very large folders.
-    private static let pageSize = 500
+    /// Bumped whenever the anchor payload changes shape, so anchors handed out
+    /// by an older build expire instead of being misread.
+    private static let anchorVersion = 6
+    /// How many items a folder's first enumeration reports before it claims to
+    /// have finished.
+    ///
+    /// fileproviderd charges roughly 9 ms per item to record an enumeration and
+    /// commits the pass as a unit, so paging `enumerateItems` paints nothing
+    /// early: a 2000-item folder stays blank for the full 20 seconds either
+    /// way. Reporting a short prefix and finishing gets those first items on
+    /// screen in about a second, and the rest follows through the working set.
+    private static let firstChunkSize = 100
+    /// How many items each working-set change batch carries. A batch costs a
+    /// round trip through fileproviderd measured at about 200 ms, which argues
+    /// for large batches, and it only repaints once it commits, which argues
+    /// for small ones. This size lands a repaint every couple of seconds.
+    private static let changeBatchSize = 250
 
     private let containerIdentifier: NSFileProviderItemIdentifier
     private let backend: any MTPBackend
+    private let manager: NSFileProviderManager?
+    private let remainders: FolderRemainderQueue
     private let enumeratesDocument: Bool
     private let taskRegistry = ProviderTaskRegistry()
+    private let sequenceLock = NSLock()
+    private var sequence = 0
 
     init(
         containerIdentifier: NSFileProviderItemIdentifier,
         backend: any MTPBackend,
+        manager: NSFileProviderManager? = nil,
+        remainders: FolderRemainderQueue = FolderRemainderQueue(),
         enumeratesDocument: Bool = false
     ) {
         self.containerIdentifier = containerIdentifier
         self.backend = backend
+        self.manager = manager
+        self.remainders = remainders
         self.enumeratesDocument = enumeratesDocument
         super.init()
     }
@@ -49,26 +67,32 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
         )
 
         let taskRegistry = self.taskRegistry
-        let task = Task {
+        let task = Task { [weak self] in
             defer { taskRegistry.finish(token) }
             let start = DispatchTime.now()
             do {
                 try Task.checkCancellation()
-                let result = try await Self.page(
-                    for: containerIdentifier,
-                    startingAt: page,
+                let result = try await Self.firstChunk(
+                    of: containerIdentifier,
                     backend: backend,
                     enumeratesDocument: enumeratesDocument
                 )
                 try Task.checkCancellation()
                 let items: [any NSFileProviderItem] = result.items.map(FileProviderItem.init(model:))
                 observer.value.didEnumerate(items)
-                observer.value.finishEnumerating(upTo: result.nextPage)
+                // Reported as the end of the enumeration even when the folder
+                // holds more. Finder cannot show a partial pass, so the pass has
+                // to end for anything to appear; the withheld items are owed
+                // through the working set instead.
+                observer.value.finishEnumerating(upTo: nil)
                 let elapsed = (DispatchTime.now().uptimeNanoseconds &- start.uptimeNanoseconds)
                     / 1_000_000
                 ProviderLog.enumeration.info(
                     "Enumerated \(items.count) stable items for \(containerIdentifier.rawValue, privacy: .public) in \(elapsed) ms"
                 )
+                if let remainder = result.remainder {
+                    self?.armRemainder(remainder)
+                }
             } catch is CancellationError {
                 ProviderLog.enumeration.debug(
                     "Cancelled enumeration for \(containerIdentifier.rawValue, privacy: .public)"
@@ -89,11 +113,10 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
         for observer: NSFileProviderChangeObserver,
         from anchor: NSFileProviderSyncAnchor
     ) {
-        // Phase 2D is browse-driven, so there is no change feed to replay. An
-        // anchor from an older build describes a snapshot this provider can no
-        // longer reason about; reporting "no changes" would strand Finder on
+        // An anchor from an older build describes a snapshot this provider can
+        // no longer reason about; reporting "no changes" would strand Finder on
         // that stale listing forever. Expiring it asks for a full re-read.
-        guard anchor == Self.anchor else {
+        guard let sequence = Self.decode(anchor) else {
             ProviderLog.enumeration.info(
                 "Expiring stale sync anchor for \(self.containerIdentifier.rawValue, privacy: .public)"
             )
@@ -105,76 +128,159 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
             )
             return
         }
-        observer.finishEnumeratingChanges(upTo: Self.anchor, moreComing: false)
+
+        // Only the working set is pulled for changes on a replicated provider,
+        // so it is the one channel a folder's withheld items can arrive on. A
+        // container enumerator has nothing to report.
+        guard containerIdentifier == .workingSet, let pending = remainders.next() else {
+            observer.finishEnumeratingChanges(upTo: anchor, moreComing: false)
+            return
+        }
+
+        let backend = self.backend
+        let remainders = self.remainders
+        let containerIdentifier = self.containerIdentifier
+        let observer = UncheckedSendable(value: observer)
+
+        guard let token = taskRegistry.begin() else { return }
+
+        let taskRegistry = self.taskRegistry
+        let task = Task { [weak self] in
+            defer { taskRegistry.finish(token) }
+            do {
+                try Task.checkCancellation()
+                // Never offset zero, so this reads the same folder snapshot the
+                // first chunk came from rather than starting a fresh device read
+                // partway through filling the window.
+                let batch = try await backend.childrenPage(
+                    of: pending.folder,
+                    offset: pending.resumeAt,
+                    limit: Self.changeBatchSize
+                )
+                try Task.checkCancellation()
+                remainders.advance(pending.folder, resumeAt: batch.nextOffset)
+                if !batch.items.isEmpty {
+                    observer.value.didUpdate(batch.items.map(FileProviderItem.init(model:)))
+                }
+                // `moreComing` makes the system come straight back for the next
+                // batch, so folders keep filling without another signal.
+                observer.value.finishEnumeratingChanges(
+                    upTo: self?.nextAnchor(after: sequence) ?? Self.encode(sequence + 1),
+                    moreComing: !remainders.isEmpty
+                )
+                ProviderLog.enumeration.info(
+                    "Streamed \(batch.items.count) more items of \(pending.folder.rawValue, privacy: .public), resuming at \(batch.nextOffset ?? -1)"
+                )
+            } catch is CancellationError {
+                ProviderLog.enumeration.debug(
+                    "Cancelled change enumeration for \(containerIdentifier.rawValue, privacy: .public)"
+                )
+            } catch {
+                // The folder keeps whatever it already shows. Retiring it stops
+                // a folder that cannot be read from blocking every other one
+                // behind it in the queue.
+                remainders.advance(pending.folder, resumeAt: nil)
+                ProviderLog.enumeration.error(
+                    "Could not stream the rest of \(pending.folder.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                )
+                observer.value.finishEnumeratingChanges(
+                    upTo: self?.nextAnchor(after: sequence) ?? Self.encode(sequence + 1),
+                    moreComing: !remainders.isEmpty
+                )
+            }
+        }
+        token.install(task)
     }
 
     func currentSyncAnchor(
         completionHandler: @escaping (NSFileProviderSyncAnchor?) -> Void
     ) {
-        completionHandler(Self.anchor)
+        completionHandler(Self.encode(sequenceLock.withLock { sequence }))
     }
 
-    private struct PageResult {
+    /// Queues a folder's withheld items and asks the system to come collect
+    /// them. Only the first batch needs a signal; `moreComing` drives the rest.
+    private func armRemainder(_ remainder: Remainder) {
+        remainders.arm(remainder.folder, resumeAt: remainder.resumeAt)
+        guard let manager else { return }
+        manager.signalEnumerator(for: .workingSet) { error in
+            guard let error else { return }
+            // The folder is now showing a prefix that it claimed was complete,
+            // and nothing is coming to correct it until Finder reopens it.
+            ProviderLog.enumeration.error(
+                "Could not signal the rest of \(remainder.folder.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)"
+            )
+        }
+    }
+
+    private func nextAnchor(after sequence: Int) -> NSFileProviderSyncAnchor {
+        let next = sequenceLock.withLock { () -> Int in
+            self.sequence = max(self.sequence, sequence) + 1
+            return self.sequence
+        }
+        return Self.encode(next)
+    }
+
+    private struct AnchorPayload: Codable {
+        let version: Int
+        let sequence: Int
+    }
+
+    private struct Remainder {
+        let folder: MTPItemID
+        let resumeAt: Int
+    }
+
+    private struct ChunkResult {
         let items: [MTPItem]
-        let nextPage: NSFileProviderPage?
+        /// Set only when the container was reported short.
+        let remainder: Remainder?
     }
 
-    private struct PageToken: Codable {
-        let offset: Int
-    }
-
-    private static func page(
-        for containerIdentifier: NSFileProviderItemIdentifier,
-        startingAt page: NSFileProviderPage,
+    private static func firstChunk(
+        of containerIdentifier: NSFileProviderItemIdentifier,
         backend: any MTPBackend,
         enumeratesDocument: Bool
-    ) async throws -> PageResult {
+    ) async throws -> ChunkResult {
         if containerIdentifier == .rootContainer {
-            return PageResult(items: try await backend.rootItems(), nextPage: nil)
+            return ChunkResult(items: try await backend.rootItems(), remainder: nil)
         }
 
         if containerIdentifier == .workingSet {
-            return PageResult(items: try await backend.workingSetItems(), nextPage: nil)
+            return ChunkResult(items: try await backend.workingSetItems(), remainder: nil)
         }
 
         // File Provider may keep an enumerator on a document as a change
         // subscription. Documents have no immediate children.
         if enumeratesDocument {
-            return PageResult(items: [], nextPage: nil)
+            return ChunkResult(items: [], remainder: nil)
         }
 
         guard let itemID = MTPItemID(fileProviderIdentifier: containerIdentifier.rawValue) else {
             throw FileProviderSupport.noSuchItem(containerIdentifier)
         }
 
-        let offset = try pageOffset(from: page)
-        let modelPage = try await backend.childrenPage(
-            of: itemID,
-            offset: offset,
-            limit: pageSize
-        )
-        return PageResult(
-            items: modelPage.items,
-            nextPage: try modelPage.nextOffset.map(makePage(offset:))
+        let chunk = try await backend.childrenPage(of: itemID, offset: 0, limit: firstChunkSize)
+        return ChunkResult(
+            items: chunk.items,
+            remainder: chunk.nextOffset.map { Remainder(folder: itemID, resumeAt: $0) }
         )
     }
 
-    private static func pageOffset(from page: NSFileProviderPage) throws -> Int {
-        let data = page.rawValue
-        if data == NSFileProviderPage.initialPageSortedByName as Data
-            || data == NSFileProviderPage.initialPageSortedByDate as Data {
-            return 0
-        }
-
-        let token = try JSONDecoder().decode(PageToken.self, from: data)
-        guard token.offset >= 0 else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        return token.offset
+    private static func encode(_ sequence: Int) -> NSFileProviderSyncAnchor {
+        let payload = AnchorPayload(version: anchorVersion, sequence: sequence)
+        // An anchor the system cannot read is worse than a stale one, so fall
+        // back to empty rather than trapping; that reads as expired.
+        return NSFileProviderSyncAnchor(rawValue: (try? JSONEncoder().encode(payload)) ?? Data())
     }
 
-    private static func makePage(offset: Int) throws -> NSFileProviderPage {
-        NSFileProviderPage(rawValue: try JSONEncoder().encode(PageToken(offset: offset)))
+    private static func decode(_ anchor: NSFileProviderSyncAnchor) -> Int? {
+        guard let payload = try? JSONDecoder().decode(
+            AnchorPayload.self,
+            from: anchor.rawValue
+        ), payload.version == anchorVersion else {
+            return nil
+        }
+        return payload.sequence
     }
-
 }

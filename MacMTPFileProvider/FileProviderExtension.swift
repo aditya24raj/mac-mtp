@@ -8,6 +8,9 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
     private let manager: NSFileProviderManager?
     private let backend: any MTPBackend
     private let taskRegistry = ProviderTaskRegistry()
+    /// Shared by every enumerator in the domain: folders record what they
+    /// withheld, and the working set is what delivers it.
+    private let remainders = FolderRemainderQueue()
 
     required init(domain: NSFileProviderDomain) {
         self.domain = domain
@@ -58,6 +61,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
     func invalidate() {
         taskRegistry.invalidate()
         backend.invalidate()
+        remainders.removeAll()
         ProviderLog.lifecycle.info(
             "Invalidating extension for domain \(self.domain.identifier.rawValue, privacy: .public)"
         )
@@ -450,6 +454,8 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
         return FileProviderEnumerator(
             containerIdentifier: containerItemIdentifier,
             backend: backend,
+            manager: manager,
+            remainders: remainders,
             enumeratesDocument: enumeratesDocument
         )
     }

@@ -31,6 +31,7 @@
 		BE0000000000000000000003 /* FileProviderItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000003 /* FileProviderItem.swift */; };
 		BE0000000000000000000004 /* FileProviderSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000004 /* FileProviderSupport.swift */; };
 		BE0000000000000000000005 /* ProviderLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000005 /* ProviderLog.swift */; };
+		BE0000000000000000000020 /* FolderRemainderQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000020 /* FolderRemainderQueue.swift */; };
 		BE0000000000000000000006 /* MTPItemID.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000011 /* MTPItemID.swift */; };
 		BE0000000000000000000007 /* MTPItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000012 /* MTPItem.swift */; };
 		BE0000000000000000000015 /* MTPMetadataCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000016 /* MTPMetadataCache.swift */; };
@@ -58,6 +59,7 @@
 		BT0000000000000000000011 /* FileProviderItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000003 /* FileProviderItem.swift */; };
 		BT0000000000000000000012 /* FileProviderSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000004 /* FileProviderSupport.swift */; };
 		BT0000000000000000000013 /* ProviderLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000005 /* ProviderLog.swift */; };
+		BT0000000000000000000020 /* FolderRemainderQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000020 /* FolderRemainderQueue.swift */; };
 		BT0000000000000000000014 /* FileProvider.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000001 /* FileProvider.framework */; };
 		BT0000000000000000000015 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000002 /* UniformTypeIdentifiers.framework */; };
 		BT0000000000000000000016 /* MTPDeviceDescriptorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000003 /* MTPDeviceDescriptorTests.swift */; };
@@ -104,6 +106,7 @@
 		E10000000000000000000003 /* FileProviderItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileProviderItem.swift; sourceTree = "<group>"; };
 		E10000000000000000000004 /* FileProviderSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileProviderSupport.swift; sourceTree = "<group>"; };
 		E10000000000000000000005 /* ProviderLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderLog.swift; sourceTree = "<group>"; };
+		E10000000000000000000020 /* FolderRemainderQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderRemainderQueue.swift; sourceTree = "<group>"; };
 		E10000000000000000000006 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		E10000000000000000000007 /* MacMTPFileProvider.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MacMTPFileProvider.entitlements; sourceTree = "<group>"; };
 		E10000000000000000000011 /* MTPItemID.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPItemID.swift; sourceTree = "<group>"; };
@@ -215,6 +218,7 @@
 				E10000000000000000000003 /* FileProviderItem.swift */,
 				E10000000000000000000004 /* FileProviderSupport.swift */,
 				E10000000000000000000005 /* ProviderLog.swift */,
+				E10000000000000000000020 /* FolderRemainderQueue.swift */,
 				G10000000000000000000004 /* MTP */,
 				E10000000000000000000006 /* Info.plist */,
 				E10000000000000000000007 /* MacMTPFileProvider.entitlements */,
@@ -444,6 +448,7 @@
 				BE0000000000000000000003 /* FileProviderItem.swift in Sources */,
 				BE0000000000000000000004 /* FileProviderSupport.swift in Sources */,
 				BE0000000000000000000005 /* ProviderLog.swift in Sources */,
+				BE0000000000000000000020 /* FolderRemainderQueue.swift in Sources */,
 				BE0000000000000000000006 /* MTPItemID.swift in Sources */,
 				BE0000000000000000000007 /* MTPItem.swift in Sources */,
 				BE0000000000000000000015 /* MTPMetadataCache.swift in Sources */,
@@ -470,6 +475,7 @@
 				BT0000000000000000000011 /* FileProviderItem.swift in Sources */,
 				BT0000000000000000000012 /* FileProviderSupport.swift in Sources */,
 				BT0000000000000000000013 /* ProviderLog.swift in Sources */,
+				BT0000000000000000000020 /* FolderRemainderQueue.swift in Sources */,
 				BT0000000000000000000002 /* MTPItemID.swift in Sources */,
 				BT0000000000000000000003 /* MTPItem.swift in Sources */,
 				BT0000000000000000000017 /* MTPMetadataCache.swift in Sources */,
