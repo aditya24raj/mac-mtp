@@ -165,17 +165,12 @@ struct FakeMTPBackend: MTPBackend, Sendable {
     }
 
     func workingSetItems() async throws -> [MTPItem] {
-        var result: [MTPItem] = []
-        var pending = rootItemIDs
-        var index = 0
-        while index < pending.count {
-            let id = pending[index]
-            index += 1
-            guard let item = itemsByID[id] else { continue }
-            result.append(item)
-            pending.append(contentsOf: childItemIDsByParent[id] ?? [])
-        }
-        return result
+        // Deliberately just the storage roots, matching LibMTPBackend. Walking
+        // the whole tree here made the fixtures useless for measuring folder
+        // browsing: fileproviderd ingested every item at connect, so a large
+        // folder was already in the replica before Finder ever opened it and
+        // appeared fast for a reason no real device shares.
+        rootItemIDs.compactMap { itemsByID[$0] }
     }
 
     func children(of itemID: MTPItemID) async throws -> [MTPItem] {
