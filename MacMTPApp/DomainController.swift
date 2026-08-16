@@ -25,6 +25,7 @@ final class DeviceDomainController: ObservableObject {
     private var attemptedAutomaticRegistration = false
     private var isSynchronizingRealDevices = false
     private var pendingRealDevices: [MTPDeviceDescriptor]?
+    private var isTerminating = false
 
     var hasRegisteredDevices: Bool {
         !registeredDeviceIDs.isEmpty
@@ -58,6 +59,10 @@ final class DeviceDomainController: ObservableObject {
     }
 
     func synchronizeRealDevices(_ discoveredDevices: [MTPDeviceDescriptor]) async {
+        // A quit is already tearing every domain down. Reconciling now would
+        // re-add the phone that teardown is in the middle of removing.
+        guard !isTerminating else { return }
+
         // Always retain the newest snapshot. File Provider domain operations
         // suspend this actor, so an unplug can arrive while an earlier add is
         // still running. Dropping that snapshot leaves a stale Finder entry.
@@ -66,9 +71,47 @@ final class DeviceDomainController: ObservableObject {
         isSynchronizingRealDevices = true
         defer { isSynchronizingRealDevices = false }
 
-        while let devices = pendingRealDevices {
+        while let devices = pendingRealDevices, !isTerminating {
             pendingRealDevices = nil
             await reconcileRealDevices(devices)
+        }
+    }
+
+    /// Unregisters every domain this app owns, including the hidden
+    /// placeholder, so quitting leaves nothing behind in Finder.
+    ///
+    /// `NSFileProviderManager.domains()` only reports domains belonging to this
+    /// app's provider, so removing all of them cannot touch another app's
+    /// Location. `.removeAll` is the only honest mode here: the domain is going
+    /// away, so leaving materialized files behind would leave files Finder can
+    /// no longer attribute to a device.
+    func removeAllDomains() async {
+        isTerminating = true
+        pendingRealDevices = nil
+
+        // A discovery scan may own the domain operations right now. Its loop
+        // checks `isTerminating`, so this waits out at most one reconcile.
+        _ = await waitForRealDeviceSynchronization()
+        isSynchronizingRealDevices = true
+        defer { isSynchronizingRealDevices = false }
+
+        do {
+            let domains = try await NSFileProviderManager.domains()
+            for domain in domains {
+                _ = try await NSFileProviderManager.remove(domain, mode: .removeAll)
+                Self.logger.info(
+                    "Removed domain \(domain.identifier.rawValue, privacy: .public) on quit"
+                )
+            }
+            registeredDeviceIDs = []
+            registeredRealDeviceIDs = []
+            Self.logger.info("Removed \(domains.count) domain(s) on quit")
+        } catch {
+            // Nothing can be surfaced during termination, so the log is the
+            // only record that a Location may have survived the quit.
+            Self.logger.error(
+                "Could not remove domains on quit: \(error.localizedDescription, privacy: .public)"
+            )
         }
     }
 
@@ -116,6 +159,7 @@ final class DeviceDomainController: ObservableObject {
     /// launch. A failure here costs the device name, not the mount, so it is
     /// logged rather than surfaced.
     func ensurePlaceholderDomain() async {
+        guard !isTerminating else { return }
         do {
             try await NSFileProviderManager.add(Self.makePlaceholderDomain())
         } catch {

@@ -5,6 +5,7 @@ import SwiftUI
 struct MacMTPApp: App {
     @StateObject private var domainController = DeviceDomainController()
     @StateObject private var discoveryController = MTPDeviceDiscoveryController()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
         WindowGroup {
@@ -13,6 +14,10 @@ struct MacMTPApp: App {
                 discoveryController: discoveryController
             )
                 .task {
+                    appDelegate.configure(
+                        domainController: domainController,
+                        discoveryController: discoveryController
+                    )
                     discoveryController.startMonitoring()
                     await domainController.ensurePlaceholderDomain()
                     if CommandLine.arguments.contains("--reset-fixtures") {

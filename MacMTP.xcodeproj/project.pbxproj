@@ -10,6 +10,7 @@
 		BA0000000000000000000001 /* MacMTPApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000001 /* MacMTPApp.swift */; };
 		BA0000000000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* ContentView.swift */; };
 		BA0000000000000000000003 /* DomainController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000003 /* DomainController.swift */; };
+		BA0000000000000000000008 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000008 /* AppDelegate.swift */; };
 		BA0000000000000000000004 /* FileProvider.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000001 /* FileProvider.framework */; };
 		BA0000000000000000000005 /* MacMTPFileProvider.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = P10000000000000000000002 /* MacMTPFileProvider.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		BA0000000000000000000006 /* LibMTPDeviceDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000005 /* LibMTPDeviceDiscovery.swift */; };
@@ -94,6 +95,7 @@
 		A10000000000000000000001 /* MacMTPApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacMTPApp.swift; sourceTree = "<group>"; };
 		A10000000000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		A10000000000000000000003 /* DomainController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DomainController.swift; sourceTree = "<group>"; };
+		A10000000000000000000008 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		A10000000000000000000004 /* MacMTPApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MacMTPApp.entitlements; sourceTree = "<group>"; };
 		A10000000000000000000005 /* LibMTPDeviceDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibMTPDeviceDiscovery.swift; sourceTree = "<group>"; };
 		A10000000000000000000006 /* MTPDeviceDiscoveryController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceDiscoveryController.swift; sourceTree = "<group>"; };
@@ -200,6 +202,7 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000001 /* MacMTPApp.swift */,
+				A10000000000000000000008 /* AppDelegate.swift */,
 				A10000000000000000000002 /* ContentView.swift */,
 				A10000000000000000000003 /* DomainController.swift */,
 				A10000000000000000000005 /* LibMTPDeviceDiscovery.swift */,
@@ -428,6 +431,7 @@
 				BS0000000000000000000007 /* MTPDeviceRegistry.swift in Sources */,
 				BS0000000000000000000010 /* PlaceholderDomain.swift in Sources */,
 				BA0000000000000000000001 /* MacMTPApp.swift in Sources */,
+				BA0000000000000000000008 /* AppDelegate.swift in Sources */,
 				BA0000000000000000000002 /* ContentView.swift in Sources */,
 				BA0000000000000000000003 /* DomainController.swift in Sources */,
 				BA0000000000000000000006 /* LibMTPDeviceDiscovery.swift in Sources */,
