@@ -15,6 +15,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
 
     private let cache: MTPMetadataCache
     private let listings = MTPDirectoryListingCache()
+    private let inFlightListings = MTPListingCoordinator()
     private let bulkMetadata = MTPBulkMetadataSupport()
     private let thumbnailSupport = MTPThumbnailSupport()
     private let session: LibMTPDeviceSession
@@ -69,7 +70,10 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         offset: Int,
         limit: Int
     ) async throws -> MTPItemPage {
-        let items = try await listing(of: itemID).items
+        // Page zero starts a fresh enumeration, so it re-reads the folder;
+        // photos taken while the phone stays connected have to show up.
+        // Continuation pages keep serving that same snapshot.
+        let items = try await listing(of: itemID, refresh: offset == 0).items
         let safeOffset = min(max(0, offset), items.count)
         let end = min(items.count, safeOffset + max(1, limit))
         let nextOffset = end < items.count ? end : nil
@@ -211,11 +215,30 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
     /// session. Both fall out of resolving the parent chain here, so the cache
     /// being warm is exactly the condition under which skipping the device is
     /// safe.
-    private func listing(of folderID: MTPItemID) async throws -> MTPDirectoryListing {
-        if let cached = listings.listing(for: folderID) {
+    private func listing(
+        of folderID: MTPItemID,
+        refresh: Bool = false
+    ) async throws -> MTPDirectoryListing {
+        if !refresh, let cached = listings.listing(for: folderID) {
             return cached
         }
 
+        // Finder issues overlapping enumerations of the same folder, and each
+        // one used to run its own listing and bulk query. Measured on a
+        // 1916-item folder: three concurrent reads of the same contents. Share
+        // one read instead; a request that joins an in-flight read is by
+        // definition getting fresh data.
+        let (task, isOwner) = inFlightListings.taskForListing(of: folderID) { [weak self] in
+            Task {
+                guard let self else { throw MTPBackendError.itemNotFound(folderID) }
+                return try await self.performListing(of: folderID)
+            }
+        }
+        defer { if isOwner { inFlightListings.finish(folderID) } }
+        return try await task.value
+    }
+
+    private func performListing(of folderID: MTPItemID) async throws -> MTPDirectoryListing {
         guard folderID.kind == .storage || storageIDs.contains(folderID.storageID) else {
             throw MTPBackendError.itemNotFound(folderID)
         }
@@ -603,6 +626,33 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
 private struct MTPDirectoryListing: Sendable {
     let items: [MTPItem]
     let handlesByName: [String: UInt32]
+}
+
+/// Collapses concurrent reads of the same folder into one device round trip.
+private final class MTPListingCoordinator: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tasks: [MTPItemID: Task<MTPDirectoryListing, Error>] = [:]
+
+    /// Returns the in-flight read for this folder, or starts one. The second
+    /// element is `true` only for the caller that started it, which is the
+    /// caller responsible for clearing it.
+    func taskForListing(
+        of folder: MTPItemID,
+        start: () -> Task<MTPDirectoryListing, Error>
+    ) -> (Task<MTPDirectoryListing, Error>, Bool) {
+        lock.withLock {
+            if let existing = tasks[folder] {
+                return (existing, false)
+            }
+            let task = start()
+            tasks[folder] = task
+            return (task, true)
+        }
+    }
+
+    func finish(_ folder: MTPItemID) {
+        _ = lock.withLock { tasks.removeValue(forKey: folder) }
+    }
 }
 
 private final class MTPDirectoryListingCache: @unchecked Sendable {
