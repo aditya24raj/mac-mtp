@@ -65,18 +65,24 @@ final class MTPThumbnailPolicyTests: XCTestCase {
         XCTAssertEqual(policy.decision(for: file(named: "IMG_0008.jpg")), .skip)
     }
 
-    func testOnePreviewResetsTheRunOfMisses() {
+    func testOnePreviewSettlesThatTheDeviceCanAnswer() {
+        // A locked or contended phone returns a run of misses that says nothing
+        // about whether it implements the request. Once it has answered even
+        // once, no run of misses may take previews away again.
         let policy = MTPThumbnailPolicy(failuresBeforeBackingOff: 8)
 
         for index in 0..<7 {
             _ = policy.recordMiss(for: file(named: "IMG_000\(index).jpg"))
         }
         policy.recordPreview()
-        for index in 8..<15 {
-            XCTAssertFalse(policy.recordMiss(for: file(named: "IMG_00\(index).jpg")))
+        for index in 8..<40 {
+            XCTAssertFalse(
+                policy.recordMiss(for: file(named: "IMG_00\(index).jpg")),
+                "A device that has answered must never be backed off"
+            )
         }
 
-        XCTAssertEqual(policy.decision(for: file(named: "IMG_0015.jpg")), .ask)
+        XCTAssertEqual(policy.decision(for: file(named: "IMG_0040.jpg")), .ask)
     }
 
     func testBackingOffExpires() {

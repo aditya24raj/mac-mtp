@@ -37,6 +37,15 @@ final class MTPThumbnailPolicy: @unchecked Sendable {
     private let lock = NSLock()
     private var consecutiveMisses = 0
     private var backedOffUntil: Date?
+    /// Whether this device has ever answered with a preview.
+    ///
+    /// Backing off asks whether the responder implements `GetThumb`, and one
+    /// preview settles that for the session. Without this, a phone that was
+    /// locked or whose session was contended returned a run of misses that
+    /// read as "cannot do thumbnails" — observed on a Pixel 6a that had been
+    /// serving them ten at a time — and every icon in view went generic for a
+    /// minute. Finder caches those answers, so they stayed generic afterwards.
+    private var hasProvidedPreview = false
     private var itemsWithoutPreview: Set<MTPItemID> = []
     private var missOrder: [MTPItemID] = []
 
@@ -64,7 +73,10 @@ final class MTPThumbnailPolicy: @unchecked Sendable {
     }
 
     func recordPreview() {
-        lock.withLock { consecutiveMisses = 0 }
+        lock.withLock {
+            consecutiveMisses = 0
+            hasProvidedPreview = true
+        }
     }
 
     /// Records that the device returned no preview for an item that was asked.
@@ -78,6 +90,12 @@ final class MTPThumbnailPolicy: @unchecked Sendable {
                 rememberMissLocked(item.id)
                 return false
             }
+
+            // A device that has answered once can answer. After that a run of
+            // misses means the phone is busy, locked, or holding objects this
+            // build asked for badly — none of which is fixed by refusing to
+            // ask, and all of which pass.
+            guard !hasProvidedPreview else { return false }
 
             // Only a miss on something that should have had a preview says
             // anything about the responder. Counting the rest is what let one
