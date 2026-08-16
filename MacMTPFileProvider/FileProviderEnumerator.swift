@@ -20,31 +20,22 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
     /// Everything else belongs on the cheap path. Ten read as a folder that
     /// held ten things; five reads as a folder that has started arriving.
     private static let firstChunkSize = 5
-    /// The batches that follow the opening chunk, in order, before doubling
-    /// takes over, and the size doubling is allowed to reach.
+    /// How many items each working-set change batch carries.
     ///
-    /// A batch costs a fixed round trip through fileproviderd plus roughly 3 ms
-    /// an item, so a large batch is cheaper per item and a small one comes back
-    /// sooner. Cheapest-per-item put five items on screen and then held them
-    /// there for the best part of a second while the next 250 committed, which
-    /// reads as a stalled window rather than a filling one. Doubling from ten
-    /// was still too coarse to watch.
+    /// Finder coalesces its redraws, so this is not the granularity anyone
+    /// sees. Batches of 1, 2, 3, 4, 5, 5 delivered inside about 300 ms arrived
+    /// on screen as a single jump of twenty, six round trips for one repaint,
+    /// while batches a second apart each drew separately. The window sits
+    /// somewhere between, and a batch smaller than it buys nothing at all.
     ///
-    /// Opening with single items buys the one thing that matters at the start,
-    /// which is visible movement: the count ticks up six times in under a
-    /// second, and by the time anyone reads it as filling rather than stuck the
-    /// size has grown into the range where it is efficient. What this costs is
-    /// round trips, a few hundred milliseconds spread across a fill.
-    ///
-    /// The cap is what the fill spends most of its time at, so it is really a
-    /// choice of repaint interval. Measured against a Pixel 6a's camera folder,
-    /// a batch comes back in about 50 ms plus 4 ms an item, which put a cap of
-    /// 250 at a repaint every second: the opening raced and then the rest of
-    /// the folder arrived in six visible steps. A hundred repaints roughly
-    /// every 450 ms and costs about half a second more across two thousand
-    /// items, nearly all of it extra round trips.
-    private static let openingBatchSizes = [1, 2, 3, 4, 5, 5]
-    private static let maximumBatchSize = 100
+    /// So the size wants to be as large as it can while still landing above
+    /// that window: every batch then draws, and each draw carries as much as
+    /// possible. Measured against a Pixel 6a's camera folder a batch comes back
+    /// in about 50 ms plus 4 ms an item, putting a hundred at roughly 450 ms.
+    /// Raise it if the fill still arrives in a few big jumps, which would mean
+    /// batches are being merged; lower it for more, smaller repaints if they
+    /// are already distinct.
+    private static let changeBatchSize = 100
 
     private let containerIdentifier: NSFileProviderItemIdentifier
     private let backend: any MTPBackend
@@ -186,7 +177,7 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
                 let batch = try await backend.childrenPage(
                     of: pending.folder,
                     offset: pending.resumeAt,
-                    limit: Self.batchSize(at: pending.batchIndex)
+                    limit: Self.changeBatchSize
                 )
                 try Task.checkCancellation()
                 remainders.advance(pending.folder, resumeAt: batch.nextOffset)
@@ -223,19 +214,6 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
             }
         }
         token.install(task)
-    }
-
-    /// How many items the `index`th batch of a fill carries: the opening
-    /// sequence, then doubling from its last value up to the cap.
-    private static func batchSize(at index: Int) -> Int {
-        if index < openingBatchSizes.count {
-            return openingBatchSizes[index]
-        }
-        var size = openingBatchSizes.last ?? 1
-        for _ in openingBatchSizes.count...index {
-            size = min(maximumBatchSize, size * 2)
-        }
-        return size
     }
 
     private static func milliseconds(

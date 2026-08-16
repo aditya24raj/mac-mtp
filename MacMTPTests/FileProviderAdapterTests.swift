@@ -174,19 +174,16 @@ final class FileProviderAdapterTests: XCTestCase {
         XCTAssertTrue(batches.allSatisfy { $0.finishCount == 1 })
         XCTAssertTrue(remainders.isEmpty, "a fully streamed folder must be retired")
 
-        // Early batches are small so the window keeps moving while the user is
-        // watching it, and later ones grow so the tail is not all round trips.
-        // The last batch is whatever is left over, so it is exempt.
+        // Every batch but the last carries a full load. Finder coalesces its
+        // redraws, so a batch smaller than that window costs a round trip and
+        // buys no repaint; the size is a tuning decision but evenness is not.
         let sizes = batches.dropLast().map(\.items.count)
-        XCTAssertGreaterThan(sizes.count, 2, "expected the ramp to be exercised")
-        XCTAssertLessThan(
+        XCTAssertGreaterThan(sizes.count, 2, "expected several full batches")
+        XCTAssertEqual(Set(sizes).count, 1, "batches must be evenly sized while a folder fills")
+        XCTAssertLessThanOrEqual(
+            try XCTUnwrap(batches.last?.items.count),
             try XCTUnwrap(sizes.first),
-            try XCTUnwrap(sizes.last),
-            "batches must grow across a fill"
-        )
-        XCTAssertEqual(
-            sizes, sizes.sorted(),
-            "batches must never shrink while a folder fills"
+            "the last batch carries only what is left"
         )
 
         let identifiers = (first.items + batches.flatMap(\.items)).map(\.itemIdentifier)
