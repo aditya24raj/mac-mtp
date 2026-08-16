@@ -28,6 +28,10 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
     private let taskRegistry = ProviderTaskRegistry()
     private let sequenceLock = NSLock()
     private var sequence = 0
+    private let paceLock = NSLock()
+    /// When the previous change batch handed off, so that the next one can
+    /// report how long the system took to come back for it.
+    private var lastChangeCompletion: DispatchTime?
 
     init(
         containerIdentifier: NSFileProviderItemIdentifier,
@@ -85,10 +89,8 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
                 // to end for anything to appear; the withheld items are owed
                 // through the working set instead.
                 observer.value.finishEnumerating(upTo: nil)
-                let elapsed = (DispatchTime.now().uptimeNanoseconds &- start.uptimeNanoseconds)
-                    / 1_000_000
                 ProviderLog.enumeration.info(
-                    "Enumerated \(items.count) stable items for \(containerIdentifier.rawValue, privacy: .public) in \(elapsed) ms"
+                    "Enumerated \(items.count) stable items for \(containerIdentifier.rawValue, privacy: .public) in \(Self.milliseconds(since: start)) ms"
                 )
                 if let remainder = result.remainder {
                     self?.armRemainder(remainder)
@@ -113,6 +115,13 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
         for observer: NSFileProviderChangeObserver,
         from anchor: NSFileProviderSyncAnchor
     ) {
+        // A filling folder repaints roughly every 700 ms, and this call is the
+        // boundary that says whose 700 ms it is: the work below is an in-memory
+        // slice of a folder already read, so anything else is the system taking
+        // its time to come back. Splitting the two is what keeps tuning honest.
+        let entry = DispatchTime.now()
+        let idle = idleMilliseconds(before: entry)
+
         // An anchor from an older build describes a snapshot this provider can
         // no longer reason about; reporting "no changes" would strand Finder on
         // that stale listing forever. Expiring it asks for a full re-read.
@@ -168,8 +177,9 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
                     upTo: self?.nextAnchor(after: sequence) ?? Self.encode(sequence + 1),
                     moreComing: !remainders.isEmpty
                 )
+                self?.recordChangeCompletion()
                 ProviderLog.enumeration.info(
-                    "Streamed \(batch.items.count) more items of \(pending.folder.rawValue, privacy: .public), resuming at \(batch.nextOffset ?? -1)"
+                    "Streamed \(batch.items.count) more items of \(pending.folder.rawValue, privacy: .public), resuming at \(batch.nextOffset ?? -1): \(Self.milliseconds(since: entry)) ms of work, \(idle.map(String.init) ?? "-") ms waiting for the system"
                 )
             } catch is CancellationError {
                 ProviderLog.enumeration.debug(
@@ -187,9 +197,32 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
                     upTo: self?.nextAnchor(after: sequence) ?? Self.encode(sequence + 1),
                     moreComing: !remainders.isEmpty
                 )
+                self?.recordChangeCompletion()
             }
         }
         token.install(task)
+    }
+
+    /// How long the system took to come back after the previous batch handed
+    /// off, or `nil` when this is the first batch of a fill.
+    private func idleMilliseconds(before entry: DispatchTime) -> UInt64? {
+        paceLock.withLock { lastChangeCompletion }
+            .map { Self.milliseconds(from: $0, to: entry) }
+    }
+
+    private func recordChangeCompletion() {
+        paceLock.withLock { lastChangeCompletion = .now() }
+    }
+
+    private static func milliseconds(
+        from start: DispatchTime,
+        to end: DispatchTime = .now()
+    ) -> UInt64 {
+        (end.uptimeNanoseconds &- start.uptimeNanoseconds) / 1_000_000
+    }
+
+    private static func milliseconds(since start: DispatchTime) -> UInt64 {
+        milliseconds(from: start)
     }
 
     func currentSyncAnchor(
