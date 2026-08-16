@@ -20,11 +20,19 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
     /// Everything else belongs on the cheap path. Ten read as a folder that
     /// held ten things; five reads as a folder that has started arriving.
     private static let firstChunkSize = 5
-    /// How many items each working-set change batch carries. A batch costs a
-    /// round trip through fileproviderd measured at about 200 ms, which argues
-    /// for large batches, and it only repaints once it commits, which argues
-    /// for small ones. This size lands a repaint every couple of seconds.
-    private static let changeBatchSize = 250
+    /// How many items the first working-set change batch carries, and how far
+    /// each one after it may grow.
+    ///
+    /// A batch's cost is a fixed round trip through fileproviderd plus roughly
+    /// 3 ms an item, so a large batch is cheaper per item and a small one comes
+    /// back sooner. Fixing the size at the cheap end meant five items appeared
+    /// and then nothing moved for the best part of a second while 250 were
+    /// committed, which reads as a window that has stalled rather than one that
+    /// is filling. Doubling from a small batch keeps the early updates close
+    /// enough together to look continuous and reaches the efficient size within
+    /// a few hundred items, by which point the folder is visibly working.
+    private static let initialBatchSize = 10
+    private static let maximumBatchSize = 250
 
     private let containerIdentifier: NSFileProviderItemIdentifier
     private let backend: any MTPBackend
@@ -166,10 +174,14 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
                 let batch = try await backend.childrenPage(
                     of: pending.folder,
                     offset: pending.resumeAt,
-                    limit: Self.changeBatchSize
+                    limit: pending.batchSize
                 )
                 try Task.checkCancellation()
-                remainders.advance(pending.folder, resumeAt: batch.nextOffset)
+                remainders.advance(
+                    pending.folder,
+                    resumeAt: batch.nextOffset,
+                    nextBatchSize: min(Self.maximumBatchSize, pending.batchSize * 2)
+                )
                 if !batch.items.isEmpty {
                     observer.value.didUpdate(batch.items.map(FileProviderItem.init(model:)))
                 }
@@ -225,7 +237,11 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
     /// Queues a folder's withheld items and asks the system to come collect
     /// them. Only the first batch needs a signal; `moreComing` drives the rest.
     private func armRemainder(_ remainder: Remainder) {
-        remainders.arm(remainder.folder, resumeAt: remainder.resumeAt)
+        remainders.arm(
+            remainder.folder,
+            resumeAt: remainder.resumeAt,
+            batchSize: Self.initialBatchSize
+        )
         guard let manager else { return }
         manager.signalEnumerator(for: .workingSet) { error in
             guard let error else { return }

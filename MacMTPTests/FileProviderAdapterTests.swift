@@ -174,6 +174,21 @@ final class FileProviderAdapterTests: XCTestCase {
         XCTAssertTrue(batches.allSatisfy { $0.finishCount == 1 })
         XCTAssertTrue(remainders.isEmpty, "a fully streamed folder must be retired")
 
+        // Early batches are small so the window keeps moving while the user is
+        // watching it, and later ones grow so the tail is not all round trips.
+        // The last batch is whatever is left over, so it is exempt.
+        let sizes = batches.dropLast().map(\.items.count)
+        XCTAssertGreaterThan(sizes.count, 2, "expected the ramp to be exercised")
+        XCTAssertLessThan(
+            try XCTUnwrap(sizes.first),
+            try XCTUnwrap(sizes.last),
+            "batches must grow across a fill"
+        )
+        XCTAssertEqual(
+            sizes, sizes.sorted(),
+            "batches must never shrink while a folder fills"
+        )
+
         let identifiers = (first.items + batches.flatMap(\.items)).map(\.itemIdentifier)
         XCTAssertEqual(identifiers.count, itemCount)
         XCTAssertEqual(Set(identifiers).count, identifiers.count)
@@ -248,7 +263,7 @@ final class FileProviderAdapterTests: XCTestCase {
     func testAFolderThatCannotBeReadIsRetiredInsteadOfBlockingTheQueue() async throws {
         let remainders = FolderRemainderQueue()
         let unreadable = MTPItemID(storageID: 0x0001_0001).appending("Gone")
-        remainders.arm(unreadable, resumeAt: 100)
+        remainders.arm(unreadable, resumeAt: 100, batchSize: 10)
         let workingSet = FileProviderEnumerator(
             containerIdentifier: .workingSet,
             backend: LargeFolderBackend(itemCount: 3),
