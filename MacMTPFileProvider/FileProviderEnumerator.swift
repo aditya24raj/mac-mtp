@@ -34,10 +34,6 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
     private let taskRegistry = ProviderTaskRegistry()
     private let sequenceLock = NSLock()
     private var sequence = 0
-    private let paceLock = NSLock()
-    /// When the previous change batch handed off, so that the next one can
-    /// report how long the system took to come back for it.
-    private var lastChangeCompletion: DispatchTime?
 
     init(
         containerIdentifier: NSFileProviderItemIdentifier,
@@ -126,7 +122,7 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
         // slice of a folder already read, so anything else is the system taking
         // its time to come back. Splitting the two is what keeps tuning honest.
         let entry = DispatchTime.now()
-        let idle = idleMilliseconds(before: entry)
+        let idle = remainders.idleMilliseconds(before: entry)
 
         // An anchor from an older build describes a snapshot this provider can
         // no longer reason about; reporting "no changes" would strand Finder on
@@ -183,7 +179,7 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
                     upTo: self?.nextAnchor(after: sequence) ?? Self.encode(sequence + 1),
                     moreComing: !remainders.isEmpty
                 )
-                self?.recordChangeCompletion()
+                remainders.recordBatchCompletion()
                 ProviderLog.enumeration.info(
                     "Streamed \(batch.items.count) more items of \(pending.folder.rawValue, privacy: .public), resuming at \(batch.nextOffset ?? -1, privacy: .public): \(Self.milliseconds(since: entry), privacy: .public) ms of work, \(idle ?? -1, privacy: .public) ms waiting for the system"
                 )
@@ -203,22 +199,10 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
                     upTo: self?.nextAnchor(after: sequence) ?? Self.encode(sequence + 1),
                     moreComing: !remainders.isEmpty
                 )
-                self?.recordChangeCompletion()
+                remainders.recordBatchCompletion()
             }
         }
         token.install(task)
-    }
-
-    /// How long the system took to come back after the previous batch handed
-    /// off, or `nil` when this is the first batch of a fill. Signed because it
-    /// is logged, and os_log redacts a string where it prints a number.
-    private func idleMilliseconds(before entry: DispatchTime) -> Int? {
-        paceLock.withLock { lastChangeCompletion }
-            .map { Int(Self.milliseconds(from: $0, to: entry)) }
-    }
-
-    private func recordChangeCompletion() {
-        paceLock.withLock { lastChangeCompletion = .now() }
     }
 
     private static func milliseconds(

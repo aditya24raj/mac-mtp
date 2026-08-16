@@ -195,6 +195,12 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         }
 
         if data == nil {
+            // Named because a miss is ambiguous: libmtp answers the same way
+            // for an object that has no embedded preview and for a request that
+            // failed. Which one this is decides whether a generic icon is
+            // correct, and the only way to tell them apart from outside is
+            // whether the same items miss every time.
+            Self.logger.info("No preview returned for \(id.rawValue, privacy: .public)")
             // Some responders do not implement GetThumb at all. Stop paying a
             // USB round trip per item once that is clear.
             if thumbnailPolicy.recordMiss(for: requestedItem) {

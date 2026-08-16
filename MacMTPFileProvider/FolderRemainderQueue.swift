@@ -13,6 +13,7 @@ import Foundation
 /// is the same work the cold path already does.
 final class FolderRemainderQueue: @unchecked Sendable {
     private let lock = NSLock()
+    private var lastBatchCompletion: DispatchTime?
     private var resumeOffsets: [MTPItemID: Int] = [:]
     /// Folders are topped up oldest-first so that a second folder opened during
     /// a long fill still starts arriving instead of queueing behind all of it.
@@ -66,6 +67,25 @@ final class FolderRemainderQueue: @unchecked Sendable {
         lock.withLock {
             resumeOffsets.removeAll()
             order.removeAll()
+            lastBatchCompletion = nil
         }
+    }
+
+    /// How long the system took to come back after the last batch handed off,
+    /// or `nil` at the start of a fill.
+    ///
+    /// This lives here rather than on an enumerator because the system does not
+    /// keep one alive across a fill: held per instance it read as the start of
+    /// a fill every single time.
+    func idleMilliseconds(before entry: DispatchTime) -> Int? {
+        lock.withLock {
+            lastBatchCompletion.map {
+                Int((entry.uptimeNanoseconds &- $0.uptimeNanoseconds) / 1_000_000)
+            }
+        }
+    }
+
+    func recordBatchCompletion() {
+        lock.withLock { lastBatchCompletion = .now() }
     }
 }
