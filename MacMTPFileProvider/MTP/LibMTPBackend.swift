@@ -25,7 +25,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
     private let listings = MTPDirectoryListingCache()
     private let inFlightListings = MTPListingCoordinator()
     private let bulkMetadata = MTPBulkMetadataSupport()
-    private let thumbnailSupport = MTPThumbnailSupport()
+    private let thumbnailPolicy = MTPThumbnailPolicy()
     private let session: LibMTPDeviceSession
     private let storageIDs: Set<UInt32>
 
@@ -172,13 +172,24 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
     }
 
     func thumbnail(for id: MTPItemID) async throws -> Data? {
-        guard id.kind == .object, thumbnailSupport.isEnabled else { return nil }
+        guard id.kind == .object else { return nil }
+        let requestedItem = try await item(for: id)
+        guard thumbnailPolicy.decision(for: requestedItem) == .ask else { return nil }
 
         // Unlike content, a stale handle here costs at worst one wrong preview
         // that the next enumeration corrects, so this skips verification and
         // self-heals instead: a failure re-lists the parent and retries once.
+        //
+        // Only a listing old enough for the responder to have renumbered its
+        // handles is worth that re-read, though. Retrying on every miss meant a
+        // full folder listing per item without a preview — measured as eight
+        // consecutive re-reads of one folder, which on a large folder is
+        // seconds of the USB queue that Finder is waiting on for thumbnails.
         var data = try await readThumbnail(for: id)
-        if data == nil, let parent = id.parent {
+        if data == nil,
+           let parent = id.parent,
+           let age = listings.age(of: parent),
+           age >= Self.listingFreshnessWindow {
             listings.remove(parent)
             data = try await readThumbnail(for: id)
         }
@@ -186,11 +197,11 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         if data == nil {
             // Some responders do not implement GetThumb at all. Stop paying a
             // USB round trip per item once that is clear.
-            if thumbnailSupport.recordFailure() {
+            if thumbnailPolicy.recordMiss(for: requestedItem) {
                 Self.logger.notice("Device does not provide MTP thumbnails; backing off thumbnail requests")
             }
         } else {
-            thumbnailSupport.recordSuccess()
+            thumbnailPolicy.recordPreview()
         }
         return data
     }
@@ -683,6 +694,11 @@ private final class MTPDirectoryListingCache: @unchecked Sendable {
         lock.withLock { listingsByFolder[folder] }
     }
 
+    /// How long ago this folder was read, or `nil` if it is not cached.
+    func age(of folder: MTPItemID) -> TimeInterval? {
+        lock.withLock { listingsByFolder[folder]?.age }
+    }
+
     func store(_ listing: MTPDirectoryListing, for folder: MTPItemID) {
         lock.withLock { listingsByFolder[folder] = listing }
     }
@@ -772,46 +788,6 @@ private final class MTPBulkMetadataSupport: @unchecked Sendable {
     var isEnabled: Bool { lock.withLock { enabled } }
 
     func disable() { lock.withLock { enabled = false } }
-}
-
-/// Tracks whether asking this device for MTP thumbnails is still worthwhile.
-/// A responder that does not implement GetThumb would otherwise cost one USB
-/// round trip per item forever.
-private final class MTPThumbnailSupport: @unchecked Sendable {
-    private static let failuresBeforeDisabling = 8
-    private static let retryInterval: TimeInterval = 60
-
-    private let lock = NSLock()
-    private var consecutiveFailures = 0
-    private var disabledUntil: Date?
-
-    /// Backing off is deliberately temporary. A phone that has just woken, or a
-    /// run of objects that genuinely have no preview, must not cost thumbnails
-    /// for the rest of the session.
-    var isEnabled: Bool {
-        lock.withLock {
-            guard let disabledUntil else { return true }
-            guard Date() >= disabledUntil else { return false }
-            self.disabledUntil = nil
-            consecutiveFailures = 0
-            return true
-        }
-    }
-
-    /// Returns `true` the first time this backs off.
-    func recordFailure() -> Bool {
-        lock.withLock {
-            guard disabledUntil == nil else { return false }
-            consecutiveFailures += 1
-            guard consecutiveFailures >= Self.failuresBeforeDisabling else { return false }
-            disabledUntil = Date().addingTimeInterval(Self.retryInterval)
-            return true
-        }
-    }
-
-    func recordSuccess() {
-        lock.withLock { consecutiveFailures = 0 }
-    }
 }
 
 private final class MTPUSBExecutor: @unchecked Sendable {

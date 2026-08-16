@@ -34,6 +34,7 @@
 		BE0000000000000000000006 /* MTPItemID.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000011 /* MTPItemID.swift */; };
 		BE0000000000000000000007 /* MTPItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000012 /* MTPItem.swift */; };
 		BE0000000000000000000015 /* MTPMetadataCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000016 /* MTPMetadataCache.swift */; };
+		BE0000000000000000000030 /* MTPThumbnailPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000030 /* MTPThumbnailPolicy.swift */; };
 		BE0000000000000000000008 /* MTPBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000013 /* MTPBackend.swift */; };
 		BE0000000000000000000009 /* FakeMTPBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000014 /* FakeMTPBackend.swift */; };
 		BE0000000000000000000010 /* FileProvider.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000001 /* FileProvider.framework */; };
@@ -45,6 +46,8 @@
 		BT0000000000000000000002 /* MTPItemID.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000011 /* MTPItemID.swift */; };
 		BT0000000000000000000003 /* MTPItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000012 /* MTPItem.swift */; };
 		BT0000000000000000000017 /* MTPMetadataCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000016 /* MTPMetadataCache.swift */; };
+		BT0000000000000000000031 /* MTPThumbnailPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000030 /* MTPThumbnailPolicy.swift */; };
+		BT0000000000000000000032 /* MTPThumbnailPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000032 /* MTPThumbnailPolicyTests.swift */; };
 		BT0000000000000000000004 /* MTPBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000013 /* MTPBackend.swift */; };
 		BT0000000000000000000005 /* FakeMTPBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000014 /* FakeMTPBackend.swift */; };
 		BT0000000000000000000006 /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000003 /* CoreGraphics.framework */; };
@@ -106,6 +109,8 @@
 		E10000000000000000000011 /* MTPItemID.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPItemID.swift; sourceTree = "<group>"; };
 		E10000000000000000000012 /* MTPItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPItem.swift; sourceTree = "<group>"; };
 		E10000000000000000000016 /* MTPMetadataCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPMetadataCache.swift; sourceTree = "<group>"; };
+		E10000000000000000000030 /* MTPThumbnailPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPThumbnailPolicy.swift; sourceTree = "<group>"; };
+		E10000000000000000000032 /* MTPThumbnailPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPThumbnailPolicyTests.swift; sourceTree = "<group>"; };
 		E10000000000000000000013 /* MTPBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPBackend.swift; sourceTree = "<group>"; };
 		E10000000000000000000014 /* FakeMTPBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeMTPBackend.swift; sourceTree = "<group>"; };
 		E10000000000000000000015 /* LibMTPBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibMTPBackend.swift; sourceTree = "<group>"; };
@@ -223,6 +228,7 @@
 				E10000000000000000000011 /* MTPItemID.swift */,
 				E10000000000000000000012 /* MTPItem.swift */,
 				E10000000000000000000016 /* MTPMetadataCache.swift */,
+				E10000000000000000000030 /* MTPThumbnailPolicy.swift */,
 				E10000000000000000000013 /* MTPBackend.swift */,
 				E10000000000000000000014 /* FakeMTPBackend.swift */,
 				E10000000000000000000015 /* LibMTPBackend.swift */,
@@ -235,6 +241,7 @@
 			children = (
 				T10000000000000000000001 /* FakeMTPBackendTests.swift */,
 				T10000000000000000000002 /* FileProviderAdapterTests.swift */,
+				E10000000000000000000032 /* MTPThumbnailPolicyTests.swift */,
 				T10000000000000000000003 /* MTPDeviceDescriptorTests.swift */,
 				T10000000000000000000004 /* MTPMetadataCacheTests.swift */,
 			);
@@ -440,6 +447,7 @@
 				BE0000000000000000000006 /* MTPItemID.swift in Sources */,
 				BE0000000000000000000007 /* MTPItem.swift in Sources */,
 				BE0000000000000000000015 /* MTPMetadataCache.swift in Sources */,
+				BE0000000000000000000030 /* MTPThumbnailPolicy.swift in Sources */,
 				BE0000000000000000000008 /* MTPBackend.swift in Sources */,
 				BE0000000000000000000009 /* FakeMTPBackend.swift in Sources */,
 				BE0000000000000000000014 /* LibMTPBackend.swift in Sources */,
@@ -465,6 +473,8 @@
 				BT0000000000000000000002 /* MTPItemID.swift in Sources */,
 				BT0000000000000000000003 /* MTPItem.swift in Sources */,
 				BT0000000000000000000017 /* MTPMetadataCache.swift in Sources */,
+				BT0000000000000000000031 /* MTPThumbnailPolicy.swift in Sources */,
+				BT0000000000000000000032 /* MTPThumbnailPolicyTests.swift in Sources */,
 				BT0000000000000000000004 /* MTPBackend.swift in Sources */,
 				BT0000000000000000000005 /* FakeMTPBackend.swift in Sources */,
 			);
