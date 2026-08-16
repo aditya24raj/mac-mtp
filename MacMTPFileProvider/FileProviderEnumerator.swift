@@ -17,8 +17,9 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
     /// for five seconds after its contents had already been read.
     ///
     /// So this wants to be barely enough to prove the folder is not empty.
-    /// Everything else belongs on the cheap path.
-    private static let firstChunkSize = 10
+    /// Everything else belongs on the cheap path. Ten read as a folder that
+    /// held ten things; five reads as a folder that has started arriving.
+    private static let firstChunkSize = 5
     /// How many items each working-set change batch carries. A batch costs a
     /// round trip through fileproviderd measured at about 200 ms, which argues
     /// for large batches, and it only repaints once it commits, which argues
@@ -184,7 +185,7 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
                 )
                 self?.recordChangeCompletion()
                 ProviderLog.enumeration.info(
-                    "Streamed \(batch.items.count) more items of \(pending.folder.rawValue, privacy: .public), resuming at \(batch.nextOffset ?? -1): \(Self.milliseconds(since: entry)) ms of work, \(idle.map(String.init) ?? "-") ms waiting for the system"
+                    "Streamed \(batch.items.count) more items of \(pending.folder.rawValue, privacy: .public), resuming at \(batch.nextOffset ?? -1, privacy: .public): \(Self.milliseconds(since: entry), privacy: .public) ms of work, \(idle ?? -1, privacy: .public) ms waiting for the system"
                 )
             } catch is CancellationError {
                 ProviderLog.enumeration.debug(
@@ -209,10 +210,11 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
     }
 
     /// How long the system took to come back after the previous batch handed
-    /// off, or `nil` when this is the first batch of a fill.
-    private func idleMilliseconds(before entry: DispatchTime) -> UInt64? {
+    /// off, or `nil` when this is the first batch of a fill. Signed because it
+    /// is logged, and os_log redacts a string where it prints a number.
+    private func idleMilliseconds(before entry: DispatchTime) -> Int? {
         paceLock.withLock { lastChangeCompletion }
-            .map { Self.milliseconds(from: $0, to: entry) }
+            .map { Int(Self.milliseconds(from: $0, to: entry)) }
     }
 
     private func recordChangeCompletion() {
