@@ -13,14 +13,24 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
     /// it has, so this number, not the folder's size, is what the window waits
     /// on. It is charged at the expensive rate: an item recorded by an
     /// enumeration goes through materialization at user-initiated priority,
-    /// measured at roughly 50 ms each against roughly 3 ms for the same item
-    /// arriving later as a change. A hundred of them kept a camera folder blank
-    /// for five seconds after its contents had already been read.
+    /// timed at 9 to 15 ms each on a storage root and at roughly 50 ms each on
+    /// a camera folder that was filling while it was measured, against roughly
+    /// 3 ms for the same item arriving later as a change. A hundred of them
+    /// kept that camera folder blank for five seconds after its contents had
+    /// already been read.
     ///
-    /// So this wants to be barely enough to prove the folder is not empty.
-    /// Everything else belongs on the cheap path. Ten read as a folder that
-    /// held ten things; five reads as a folder that has started arriving.
-    private static let firstChunkSize = 5
+    /// Deliberately equal to `completeFolderLimit`, which makes this a decision
+    /// about the wait rather than about the cost. Every folder that fits arrives
+    /// whole at thirty, so thirty items is the wait a person learns from using
+    /// this; opening a large folder on five would beat that and then charge them
+    /// a second wait they did not expect. One length of wait everywhere, and a
+    /// large folder's first step holds about what a whole small folder does.
+    ///
+    /// What that buys is paid for in blank window, between a third of a second
+    /// and a second and a half depending on which of those two rates applies to
+    /// a folder about to start filling. Five was nearly free by comparison, and
+    /// is what to return to if a large folder now reads as slow to open.
+    private static let firstChunkSize = 30
     /// The largest folder still reported complete by its first enumeration.
     ///
     /// Withholding items is only worth what it saves, and below this size it
@@ -53,14 +63,24 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
     /// while batches a second apart each drew separately. The window sits
     /// somewhere between, and a batch smaller than it buys nothing at all.
     ///
-    /// So the size wants to be as large as it can while still landing above
-    /// that window: every batch then draws, and each draw carries as much as
-    /// possible. Measured against a Pixel 6a's camera folder a batch comes back
-    /// in about 50 ms plus 4 ms an item, putting a hundred at roughly 450 ms.
-    /// Raise it if the fill still arrives in a few big jumps, which would mean
-    /// batches are being merged; lower it for more, smaller repaints if they
-    /// are already distinct.
-    private static let changeBatchSize = 100
+    /// Efficiency alone would therefore make this as large as it can be while
+    /// still landing above that window, which measured at a hundred: against a
+    /// Pixel 6a's camera folder a batch comes back in about 50 ms plus 4 ms an
+    /// item, putting a hundred at roughly 450 ms and thirty at about 170 ms.
+    ///
+    /// Thirty is below the window on purpose, and it is the same thirty as the
+    /// two constants above. A fill that steps by the amount the first pass
+    /// already delivered asks a person to wait the length they have learned,
+    /// once, however large the folder is; stepping to a hundred afterwards is a
+    /// longer wait arriving exactly when they expect the shorter one. The cost
+    /// is round trips that buy no extra repaint — a 1918-item folder becomes
+    /// about 64 batches where 19 carried it before — for a fill whose total
+    /// work is a few milliseconds a batch.
+    ///
+    /// Raise it back toward a hundred if a fill now takes visibly longer to
+    /// finish, since the repaints were already being coalesced and the extra
+    /// round trips are the only thing that changed.
+    private static let changeBatchSize = 30
 
     private let containerIdentifier: NSFileProviderItemIdentifier
     private let backend: any MTPBackend

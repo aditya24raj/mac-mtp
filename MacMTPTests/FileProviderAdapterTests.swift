@@ -241,10 +241,9 @@ final class FileProviderAdapterTests: XCTestCase {
         XCTAssertEqual(backend.childrenPageCallCount, 1)
     }
 
-    /// A storage root is this shape: bigger than the streaming chunk, small
-    /// enough that the change feed's round trip would be the whole delay a
-    /// person sees. Twenty-five stands in for the 22 and 26 measured on a
-    /// Pixel 6a.
+    /// A storage root is this shape: too many items to be trivial, few enough
+    /// that splitting it across a second commit is the whole delay a person
+    /// sees. Twenty-five stands in for the 22 and 26 measured on a Pixel 6a.
     func testFolderTooSmallToStreamArrivesWholeInOnePass() async throws {
         let itemCount = 25
         let backend = LargeFolderBackend(itemCount: itemCount)
