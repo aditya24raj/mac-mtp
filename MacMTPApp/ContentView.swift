@@ -29,7 +29,7 @@ struct ContentView: View {
                 .foregroundStyle(.tint)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("mac-mtp")
+                Text("Mac MTP")
                     .font(.title2.bold())
                 Text("Android MTP files in Finder")
                     .foregroundStyle(.secondary)
