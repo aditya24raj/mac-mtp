@@ -111,7 +111,7 @@
 		F10000000000000000000003 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
 		F10000000000000000000004 /* ImageIO.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ImageIO.framework; path = System/Library/Frameworks/ImageIO.framework; sourceTree = SDKROOT; };
 		F10000000000000000000005 /* XCTest.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = XCTest.framework; path = Platforms/MacOSX.platform/Developer/Library/Frameworks/XCTest.framework; sourceTree = DEVELOPER_DIR; };
-		P10000000000000000000001 /* mac-mtp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "mac-mtp.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		P10000000000000000000001 /* Mac MTP.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Mac MTP.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		P10000000000000000000002 /* MacMTPFileProvider.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MacMTPFileProvider.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		P10000000000000000000003 /* MacMTPTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MacMTPTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		S10000000000000000000001 /* FakeDeviceDescriptor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeDeviceDescriptor.swift; sourceTree = "<group>"; };
@@ -177,7 +177,7 @@
 		G10000000000000000000001 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				P10000000000000000000001 /* mac-mtp.app */,
+				P10000000000000000000001 /* Mac MTP.app */,
 				P10000000000000000000002 /* MacMTPFileProvider.appex */,
 				P10000000000000000000003 /* MacMTPTests.xctest */,
 			);
@@ -297,7 +297,7 @@
 			);
 			name = MacMTP;
 			productName = "mac-mtp";
-			productReference = P10000000000000000000001 /* mac-mtp.app */;
+			productReference = P10000000000000000000001 /* Mac MTP.app */;
 			productType = "com.apple.product-type.application";
 		};
 		N10000000000000000000002 /* MacMTPFileProvider */ = {
@@ -490,7 +490,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_ID_PREFIX).mac-mtp";
 				PRODUCT_MODULE_NAME = MacMTP;
-				PRODUCT_NAME = "mac-mtp";
+				PRODUCT_NAME = "Mac MTP";
 				SUPPORTED_PLATFORMS = macosx;
 			};
 			name = Debug;
@@ -512,7 +512,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_ID_PREFIX).mac-mtp";
 				PRODUCT_MODULE_NAME = MacMTP;
-				PRODUCT_NAME = "mac-mtp";
+				PRODUCT_NAME = "Mac MTP";
 				SUPPORTED_PLATFORMS = macosx;
 			};
 			name = Release;

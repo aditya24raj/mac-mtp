@@ -16,7 +16,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "N10000000000000000000001"
-               BuildableName = "mac-mtp.app"
+               BuildableName = "Mac MTP.app"
                BlueprintName = "MacMTP"
                ReferencedContainer = "container:MacMTP.xcodeproj">
             </BuildableReference>
@@ -72,7 +72,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "N10000000000000000000001"
-            BuildableName = "mac-mtp.app"
+            BuildableName = "Mac MTP.app"
             BlueprintName = "MacMTP"
             ReferencedContainer = "container:MacMTP.xcodeproj">
          </BuildableReference>
@@ -89,7 +89,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "N10000000000000000000001"
-            BuildableName = "mac-mtp.app"
+            BuildableName = "Mac MTP.app"
             BlueprintName = "MacMTP"
             ReferencedContainer = "container:MacMTP.xcodeproj">
          </BuildableReference>

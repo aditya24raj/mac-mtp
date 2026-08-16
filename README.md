@@ -14,7 +14,7 @@ Pixel 6a                           dynamic domain display name
     └── …                           real MTP objects
 ```
 
-`mac-mtp` is the static app/provider brand. The phone model is the runtime `NSFileProviderDomain` display name. Each device enumerates its MTP storages directly under its synthetic domain root. Item identifiers repeat across devices because File Provider scopes them to their domain. Two fake device domains remain available from the app as deterministic development fixtures.
+`Mac MTP` is the static app/provider brand. The phone model is the runtime `NSFileProviderDomain` display name. Each device enumerates its MTP storages directly under its synthetic domain root. Item identifiers repeat across devices because File Provider scopes them to their domain. Two fake device domains remain available from the app as deterministic development fixtures.
 
 ## Project structure
 
@@ -96,8 +96,8 @@ There is no File Provider-specific production entitlement, iCloud entitlement, n
 2. Confirm that the `MacMTP` and `MacMTPFileProvider` targets show no signing errors. Select the same development team for both if needed.
 3. Connect and unlock an Android phone, then choose **File Transfer / Android Auto** in its USB preferences. Close Android File Transfer or any other application that may already own the MTP session.
 4. Select the shared `MacMTP` scheme and **My Mac**, then press Run.
-5. Under **Connected Android devices**, wait for **Available in Finder**. If macOS asks you to enable the extension, open **System Settings → General → Login Items & Extensions → File Providers**, enable **mac-mtp**, and return to the app.
-6. In Finder, select the Location named after the phone. Expand its storage and folders; opening a file should download it from the phone and launch its normal macOS application.
+5. Under **Connected Android devices**, wait for **Available in Finder**. If macOS asks you to enable the extension, open **System Settings → General → Login Items & Extensions → File Providers**, enable **Mac MTP**, and return to the app.
+6. In Finder, select the Location named **Mac MTP - <phone>**. Expand its storage and folders; opening a file should download it from the phone and launch its normal macOS application.
 7. Unplug the phone and confirm its app row and Finder domain disappear within a few seconds. Reconnect it and confirm the same stable device returns.
 8. The `Pixel` and `Samsung Galaxy S24` fake domains can still be connected from **Development File Provider fixtures** when deterministic test data is useful.
 
