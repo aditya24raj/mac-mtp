@@ -44,6 +44,13 @@ final class FolderRemainderQueue: @unchecked Sendable {
     /// showing.
     func arm(_ folder: MTPItemID, resumeAt: Int) {
         lock.withLock {
+            // Nothing was owed, so no batch is pending and whatever the last
+            // one finished at belongs to a fill that is over. Carrying it made
+            // the first batch of a new folder report the gap since the previous
+            // folder as though the system had stalled for seven seconds.
+            if order.isEmpty {
+                lastBatchCompletion = nil
+            }
             let fill = Fill(resumeAt: resumeAt, batchIndex: 0)
             if fills.updateValue(fill, forKey: folder) == nil {
                 order.append(folder)

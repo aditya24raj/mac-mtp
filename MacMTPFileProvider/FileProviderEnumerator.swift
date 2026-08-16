@@ -35,8 +35,16 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
     /// second, and by the time anyone reads it as filling rather than stuck the
     /// size has grown into the range where it is efficient. What this costs is
     /// round trips, a few hundred milliseconds spread across a fill.
+    ///
+    /// The cap is what the fill spends most of its time at, so it is really a
+    /// choice of repaint interval. Measured against a Pixel 6a's camera folder,
+    /// a batch comes back in about 50 ms plus 4 ms an item, which put a cap of
+    /// 250 at a repaint every second: the opening raced and then the rest of
+    /// the folder arrived in six visible steps. A hundred repaints roughly
+    /// every 450 ms and costs about half a second more across two thousand
+    /// items, nearly all of it extra round trips.
     private static let openingBatchSizes = [1, 2, 3, 4, 5, 5]
-    private static let maximumBatchSize = 250
+    private static let maximumBatchSize = 100
 
     private let containerIdentifier: NSFileProviderItemIdentifier
     private let backend: any MTPBackend
