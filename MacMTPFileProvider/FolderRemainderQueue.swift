@@ -21,29 +21,30 @@ final class FolderRemainderQueue: @unchecked Sendable {
 
     private struct Fill {
         var resumeAt: Int
-        /// How many items the next batch for this folder should carry. Held per
-        /// folder rather than derived, because two folders can be filling at
-        /// once and each is a different distance into its own ramp.
-        var batchSize: Int
+        /// How many batches this folder has already had. Held per folder
+        /// because two folders can be filling at once and each is a different
+        /// distance into its own ramp. What that position means in items is the
+        /// caller's business; this only counts.
+        var batchIndex: Int
     }
 
     struct Pending {
         let folder: MTPItemID
         let resumeAt: Int
-        let batchSize: Int
+        let batchIndex: Int
     }
 
     var isEmpty: Bool {
         lock.withLock { order.isEmpty }
     }
 
-    /// Records that `folder` was reported with items before `resumeAt` only,
-    /// and that its next batch should carry `batchSize` of them. A folder
-    /// already queued restarts from the new offset and the opening batch size,
-    /// because a fresh enumeration has just replaced what Finder is showing.
-    func arm(_ folder: MTPItemID, resumeAt: Int, batchSize: Int) {
+    /// Records that `folder` was reported with items before `resumeAt` only.
+    /// A folder already queued restarts from the new offset and the start of
+    /// the ramp, because a fresh enumeration has just replaced what Finder is
+    /// showing.
+    func arm(_ folder: MTPItemID, resumeAt: Int) {
         lock.withLock {
-            let fill = Fill(resumeAt: resumeAt, batchSize: batchSize)
+            let fill = Fill(resumeAt: resumeAt, batchIndex: 0)
             if fills.updateValue(fill, forKey: folder) == nil {
                 order.append(folder)
             }
@@ -56,23 +57,23 @@ final class FolderRemainderQueue: @unchecked Sendable {
             return Pending(
                 folder: folder,
                 resumeAt: fill.resumeAt,
-                batchSize: fill.batchSize
+                batchIndex: fill.batchIndex
             )
         }
     }
 
-    /// Moves `folder` on to `resumeAt` with `nextBatchSize` to follow, or
-    /// retires it when the listing is exhausted. Rotating it to the back of the
-    /// queue keeps one enormous folder from starving another that is also
-    /// filling.
-    func advance(_ folder: MTPItemID, resumeAt: Int?, nextBatchSize: Int = 0) {
+    /// Moves `folder` one batch further on, or retires it when the listing is
+    /// exhausted. Rotating it to the back of the queue keeps one enormous
+    /// folder from starving another that is also filling.
+    func advance(_ folder: MTPItemID, resumeAt: Int?) {
         lock.withLock {
+            let batchIndex = (fills[folder]?.batchIndex ?? -1) + 1
             order.removeAll { $0 == folder }
             guard let resumeAt else {
                 fills.removeValue(forKey: folder)
                 return
             }
-            fills[folder] = Fill(resumeAt: resumeAt, batchSize: nextBatchSize)
+            fills[folder] = Fill(resumeAt: resumeAt, batchIndex: batchIndex)
             order.append(folder)
         }
     }

@@ -263,7 +263,7 @@ final class FileProviderAdapterTests: XCTestCase {
     func testAFolderThatCannotBeReadIsRetiredInsteadOfBlockingTheQueue() async throws {
         let remainders = FolderRemainderQueue()
         let unreadable = MTPItemID(storageID: 0x0001_0001).appending("Gone")
-        remainders.arm(unreadable, resumeAt: 100, batchSize: 10)
+        remainders.arm(unreadable, resumeAt: 100)
         let workingSet = FileProviderEnumerator(
             containerIdentifier: .workingSet,
             backend: LargeFolderBackend(itemCount: 3),

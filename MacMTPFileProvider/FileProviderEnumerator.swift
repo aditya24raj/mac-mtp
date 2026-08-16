@@ -20,18 +20,22 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
     /// Everything else belongs on the cheap path. Ten read as a folder that
     /// held ten things; five reads as a folder that has started arriving.
     private static let firstChunkSize = 5
-    /// How many items the first working-set change batch carries, and how far
-    /// each one after it may grow.
+    /// The batches that follow the opening chunk, in order, before doubling
+    /// takes over, and the size doubling is allowed to reach.
     ///
-    /// A batch's cost is a fixed round trip through fileproviderd plus roughly
-    /// 3 ms an item, so a large batch is cheaper per item and a small one comes
-    /// back sooner. Fixing the size at the cheap end meant five items appeared
-    /// and then nothing moved for the best part of a second while 250 were
-    /// committed, which reads as a window that has stalled rather than one that
-    /// is filling. Doubling from a small batch keeps the early updates close
-    /// enough together to look continuous and reaches the efficient size within
-    /// a few hundred items, by which point the folder is visibly working.
-    private static let initialBatchSize = 10
+    /// A batch costs a fixed round trip through fileproviderd plus roughly 3 ms
+    /// an item, so a large batch is cheaper per item and a small one comes back
+    /// sooner. Cheapest-per-item put five items on screen and then held them
+    /// there for the best part of a second while the next 250 committed, which
+    /// reads as a stalled window rather than a filling one. Doubling from ten
+    /// was still too coarse to watch.
+    ///
+    /// Opening with single items buys the one thing that matters at the start,
+    /// which is visible movement: the count ticks up six times in under a
+    /// second, and by the time anyone reads it as filling rather than stuck the
+    /// size has grown into the range where it is efficient. What this costs is
+    /// round trips, a few hundred milliseconds spread across a fill.
+    private static let openingBatchSizes = [1, 2, 3, 4, 5, 5]
     private static let maximumBatchSize = 250
 
     private let containerIdentifier: NSFileProviderItemIdentifier
@@ -174,14 +178,10 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
                 let batch = try await backend.childrenPage(
                     of: pending.folder,
                     offset: pending.resumeAt,
-                    limit: pending.batchSize
+                    limit: Self.batchSize(at: pending.batchIndex)
                 )
                 try Task.checkCancellation()
-                remainders.advance(
-                    pending.folder,
-                    resumeAt: batch.nextOffset,
-                    nextBatchSize: min(Self.maximumBatchSize, pending.batchSize * 2)
-                )
+                remainders.advance(pending.folder, resumeAt: batch.nextOffset)
                 if !batch.items.isEmpty {
                     observer.value.didUpdate(batch.items.map(FileProviderItem.init(model:)))
                 }
@@ -217,6 +217,19 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
         token.install(task)
     }
 
+    /// How many items the `index`th batch of a fill carries: the opening
+    /// sequence, then doubling from its last value up to the cap.
+    private static func batchSize(at index: Int) -> Int {
+        if index < openingBatchSizes.count {
+            return openingBatchSizes[index]
+        }
+        var size = openingBatchSizes.last ?? 1
+        for _ in openingBatchSizes.count...index {
+            size = min(maximumBatchSize, size * 2)
+        }
+        return size
+    }
+
     private static func milliseconds(
         from start: DispatchTime,
         to end: DispatchTime = .now()
@@ -237,11 +250,7 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
     /// Queues a folder's withheld items and asks the system to come collect
     /// them. Only the first batch needs a signal; `moreComing` drives the rest.
     private func armRemainder(_ remainder: Remainder) {
-        remainders.arm(
-            remainder.folder,
-            resumeAt: remainder.resumeAt,
-            batchSize: Self.initialBatchSize
-        )
+        remainders.arm(remainder.folder, resumeAt: remainder.resumeAt)
         guard let manager else { return }
         manager.signalEnumerator(for: .workingSet) { error in
             guard let error else { return }
