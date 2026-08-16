@@ -12,6 +12,14 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
     private static let bulkFolderThreshold = 100
     /// The parent handle MTP uses for objects sitting directly in a storage.
     private static let rootParentHandle = UInt32.max
+    /// How long a folder read stays good enough to answer a fresh enumeration.
+    ///
+    /// Opening one folder makes Finder start several enumerations seconds
+    /// apart, and re-reading for each cost about 800 ms per pass on a
+    /// 3810-item folder — work that then delayed thumbnails behind it on the
+    /// single USB queue. A short window collapses that burst into one read
+    /// while still picking up photos taken during a long connection.
+    private static let listingFreshnessWindow: TimeInterval = 20
 
     private let cache: MTPMetadataCache
     private let listings = MTPDirectoryListingCache()
@@ -219,7 +227,8 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         of folderID: MTPItemID,
         refresh: Bool = false
     ) async throws -> MTPDirectoryListing {
-        if !refresh, let cached = listings.listing(for: folderID) {
+        if let cached = listings.listing(for: folderID),
+           !refresh || cached.age < Self.listingFreshnessWindow {
             return cached
         }
 
@@ -626,6 +635,17 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
 private struct MTPDirectoryListing: Sendable {
     let items: [MTPItem]
     let handlesByName: [String: UInt32]
+    let readAt: Date
+
+    init(items: [MTPItem], handlesByName: [String: UInt32], readAt: Date = Date()) {
+        self.items = items
+        self.handlesByName = handlesByName
+        self.readAt = readAt
+    }
+
+    var age: TimeInterval {
+        Date().timeIntervalSince(readAt)
+    }
 }
 
 /// Collapses concurrent reads of the same folder into one device round trip.
