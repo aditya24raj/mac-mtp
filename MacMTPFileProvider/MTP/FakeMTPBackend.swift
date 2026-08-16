@@ -21,6 +21,14 @@ struct FakeMTPBackend: MTPBackend, Sendable {
 
     static let helloText = helloText(for: .pixel)
 
+    /// Number of synthetic files in a `Large` fixture folder.
+    ///
+    /// Zero keeps the fixtures small for tests. Raise it to measure what File
+    /// Provider costs per item with no device involved: rebuild, relaunch the
+    /// app with `--reset-fixtures` for a cold replica, then time listing the
+    /// folder.
+    static let largeFolderItemCount = 0
+
     private static let storageID: UInt32 = 0x0001_0001
 
     private let itemsByID: [MTPItemID: MTPItem]
@@ -92,14 +100,51 @@ struct FakeMTPBackend: MTPBackend, Sendable {
             ),
         ]
 
-        itemsByID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        let largeFolderID = FixtureIDs.internalStorage.appending("Large")
+        var allItems = items
+        var largeChildIDs: [MTPItemID] = []
+        if Self.largeFolderItemCount > 0 {
+            allItems.append(
+                MTPItem(
+                    id: largeFolderID,
+                    storageID: Self.storageID,
+                    parentID: FixtureIDs.internalStorage,
+                    name: "Large",
+                    kind: .folder,
+                    size: nil
+                )
+            )
+            for index in 0..<Self.largeFolderItemCount {
+                let name = String(format: "synthetic-%05d.jpg", index)
+                let id = largeFolderID.appending(name)
+                largeChildIDs.append(id)
+                allItems.append(
+                    MTPItem(
+                        id: id,
+                        storageID: Self.storageID,
+                        parentID: largeFolderID,
+                        name: name,
+                        kind: .file,
+                        size: UInt64(1_000 + index),
+                        modificationDate: Date(timeIntervalSince1970: 1_700_000_000)
+                    )
+                )
+            }
+        }
+
+        itemsByID = Dictionary(uniqueKeysWithValues: allItems.map { ($0.id, $0) })
         rootItemIDs = [FixtureIDs.internalStorage]
-        childItemIDsByParent = [
+        var children: [MTPItemID: [MTPItemID]] = [
             FixtureIDs.internalStorage: [FixtureIDs.dcim, FixtureIDs.download],
             FixtureIDs.dcim: [FixtureIDs.camera],
             FixtureIDs.camera: [FixtureIDs.image1, FixtureIDs.image2],
             FixtureIDs.download: [FixtureIDs.hello],
         ]
+        if !largeChildIDs.isEmpty {
+            children[FixtureIDs.internalStorage]?.append(largeFolderID)
+            children[largeFolderID] = largeChildIDs
+        }
+        childItemIDsByParent = children
         contentsByID = [
             FixtureIDs.image1: firstJPEG.map(FixtureContents.data) ?? .generationFailed,
             FixtureIDs.image2: secondJPEG.map(FixtureContents.data) ?? .generationFailed,

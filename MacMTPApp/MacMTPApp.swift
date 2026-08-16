@@ -14,7 +14,15 @@ struct MacMTPApp: App {
             )
                 .task {
                     discoveryController.startMonitoring()
-                    await domainController.registerAutomatically()
+                    if CommandLine.arguments.contains("--reset-fixtures") {
+                        // Measuring what File Provider costs per item needs a
+                        // cold folder on demand. Recreating the fixture domains
+                        // discards their replica, which is the only way to get
+                        // one without unplugging a phone.
+                        await domainController.resetAll()
+                    } else {
+                        await domainController.registerAutomatically()
+                    }
                 }
                 .onChange(of: discoveryController.lastScanDate, initial: true) { _, _ in
                     // Reconcile after every successful scan, even when the
