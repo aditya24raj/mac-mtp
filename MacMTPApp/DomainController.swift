@@ -110,6 +110,21 @@ final class DeviceDomainController: ObservableObject {
         }
     }
 
+    /// Keeps the hidden placeholder registered so a single connected phone still
+    /// gets its name into Finder's sidebar. Adding an identifier that already
+    /// exists updates it rather than duplicating it, so this is safe on every
+    /// launch. A failure here costs the device name, not the mount, so it is
+    /// logged rather than surfaced.
+    func ensurePlaceholderDomain() async {
+        do {
+            try await NSFileProviderManager.add(Self.makePlaceholderDomain())
+        } catch {
+            Self.logger.error(
+                "Could not register the placeholder domain: \(error.localizedDescription, privacy: .public)"
+            )
+        }
+    }
+
     func registerAutomatically() async {
         guard !attemptedAutomaticRegistration else { return }
         attemptedAutomaticRegistration = true
@@ -314,6 +329,16 @@ final class DeviceDomainController: ObservableObject {
         Self.logger.error(
             "\(summary, privacy: .public): \(error.localizedDescription, privacy: .public)"
         )
+    }
+
+    private static func makePlaceholderDomain() -> NSFileProviderDomain {
+        let domain = NSFileProviderDomain(
+            identifier: NSFileProviderDomainIdentifier(PlaceholderDomain.identifierRawValue),
+            displayName: PlaceholderDomain.displayName
+        )
+        domain.isHidden = true
+        domain.supportsSyncingTrash = false
+        return domain
     }
 
     private static func makeDomain(for device: FakeDeviceDescriptor) -> NSFileProviderDomain {

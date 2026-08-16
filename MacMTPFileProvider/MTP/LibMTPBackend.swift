@@ -872,3 +872,19 @@ struct UnavailableMTPBackend: MTPBackend, Sendable {
 
     private var error: MTPBackendError { .deviceUnavailable(detail) }
 }
+
+/// Serves an empty hierarchy. The placeholder domain is never browsed by a
+/// person, but macOS still enumerates it, and an empty root settles that in one
+/// exchange where an error would be retried.
+struct EmptyMTPBackend: MTPBackend, Sendable {
+    func cachedItem(for id: MTPItemID) -> MTPItem? { nil }
+    func rootItems() async throws -> [MTPItem] { [] }
+    func workingSetItems() async throws -> [MTPItem] { [] }
+    func children(of itemID: MTPItemID) async throws -> [MTPItem] { [] }
+    func item(for id: MTPItemID) async throws -> MTPItem { throw MTPBackendError.itemNotFound(id) }
+    func fetchContents(
+        of id: MTPItemID,
+        to destination: URL,
+        progress: MTPTransferProgress?
+    ) async throws { throw MTPBackendError.contentsUnavailable(id) }
+}

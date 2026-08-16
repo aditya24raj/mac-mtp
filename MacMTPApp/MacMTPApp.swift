@@ -14,6 +14,7 @@ struct MacMTPApp: App {
             )
                 .task {
                     discoveryController.startMonitoring()
+                    await domainController.ensurePlaceholderDomain()
                     if CommandLine.arguments.contains("--reset-fixtures") {
                         // Measuring what File Provider costs per item needs a
                         // cold folder on demand. Recreating the fixture domains

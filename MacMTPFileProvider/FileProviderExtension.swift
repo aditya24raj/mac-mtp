@@ -39,6 +39,11 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
                 backend = UnavailableMTPBackend(detail: error.localizedDescription)
                 backendDescription = "unavailable real-device registry"
             }
+        } else if PlaceholderDomain.matches(domainIdentifierRawValue: domainIdentifier) {
+            // macOS enumerates hidden domains too, so this one needs a root to
+            // answer with rather than an error to repeat.
+            backend = EmptyMTPBackend()
+            backendDescription = "hidden placeholder domain"
         } else {
             backend = UnavailableMTPBackend(detail: "This File Provider domain is unknown.")
             backendDescription = "unknown domain"

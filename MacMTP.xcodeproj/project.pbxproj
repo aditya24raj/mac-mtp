@@ -23,6 +23,9 @@
 		BS0000000000000000000007 /* MTPDeviceRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000003 /* MTPDeviceRegistry.swift */; };
 		BS0000000000000000000008 /* MTPDeviceRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000003 /* MTPDeviceRegistry.swift */; };
 		BS0000000000000000000009 /* MTPDeviceRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000003 /* MTPDeviceRegistry.swift */; };
+		BS0000000000000000000010 /* PlaceholderDomain.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000004 /* PlaceholderDomain.swift */; };
+		BS0000000000000000000011 /* PlaceholderDomain.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000004 /* PlaceholderDomain.swift */; };
+		BS0000000000000000000012 /* PlaceholderDomain.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000004 /* PlaceholderDomain.swift */; };
 		BE0000000000000000000001 /* FileProviderExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000001 /* FileProviderExtension.swift */; };
 		BE0000000000000000000002 /* FileProviderEnumerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000002 /* FileProviderEnumerator.swift */; };
 		BE0000000000000000000003 /* FileProviderItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000003 /* FileProviderItem.swift */; };
@@ -117,6 +120,7 @@
 		S10000000000000000000001 /* FakeDeviceDescriptor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeDeviceDescriptor.swift; sourceTree = "<group>"; };
 		S10000000000000000000002 /* MTPDeviceDescriptor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceDescriptor.swift; sourceTree = "<group>"; };
 		S10000000000000000000003 /* MTPDeviceRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceRegistry.swift; sourceTree = "<group>"; };
+		S10000000000000000000004 /* PlaceholderDomain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaceholderDomain.swift; sourceTree = "<group>"; };
 		T10000000000000000000001 /* FakeMTPBackendTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeMTPBackendTests.swift; sourceTree = "<group>"; };
 		T10000000000000000000002 /* FileProviderAdapterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileProviderAdapterTests.swift; sourceTree = "<group>"; };
 		T10000000000000000000003 /* MTPDeviceDescriptorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceDescriptorTests.swift; sourceTree = "<group>"; };
@@ -265,6 +269,7 @@
 				S10000000000000000000001 /* FakeDeviceDescriptor.swift */,
 				S10000000000000000000002 /* MTPDeviceDescriptor.swift */,
 				S10000000000000000000003 /* MTPDeviceRegistry.swift */,
+				S10000000000000000000004 /* PlaceholderDomain.swift */,
 			);
 			path = Shared;
 			sourceTree = "<group>";
@@ -410,6 +415,7 @@
 				BS0000000000000000000001 /* FakeDeviceDescriptor.swift in Sources */,
 				BS0000000000000000000004 /* MTPDeviceDescriptor.swift in Sources */,
 				BS0000000000000000000007 /* MTPDeviceRegistry.swift in Sources */,
+				BS0000000000000000000010 /* PlaceholderDomain.swift in Sources */,
 				BA0000000000000000000001 /* MacMTPApp.swift in Sources */,
 				BA0000000000000000000002 /* ContentView.swift in Sources */,
 				BA0000000000000000000003 /* DomainController.swift in Sources */,
@@ -425,6 +431,7 @@
 				BS0000000000000000000002 /* FakeDeviceDescriptor.swift in Sources */,
 				BS0000000000000000000006 /* MTPDeviceDescriptor.swift in Sources */,
 				BS0000000000000000000008 /* MTPDeviceRegistry.swift in Sources */,
+				BS0000000000000000000011 /* PlaceholderDomain.swift in Sources */,
 				BE0000000000000000000001 /* FileProviderExtension.swift in Sources */,
 				BE0000000000000000000002 /* FileProviderEnumerator.swift in Sources */,
 				BE0000000000000000000003 /* FileProviderItem.swift in Sources */,
@@ -446,6 +453,7 @@
 				BS0000000000000000000003 /* FakeDeviceDescriptor.swift in Sources */,
 				BS0000000000000000000005 /* MTPDeviceDescriptor.swift in Sources */,
 				BS0000000000000000000009 /* MTPDeviceRegistry.swift in Sources */,
+				BS0000000000000000000012 /* PlaceholderDomain.swift in Sources */,
 				BT0000000000000000000001 /* FakeMTPBackendTests.swift in Sources */,
 				BT0000000000000000000016 /* MTPDeviceDescriptorTests.swift in Sources */,
 				BT0000000000000000000018 /* MTPMetadataCacheTests.swift in Sources */,
