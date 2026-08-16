@@ -8,12 +8,17 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
     /// How many items a folder's first enumeration reports before it claims to
     /// have finished.
     ///
-    /// fileproviderd charges roughly 9 ms per item to record an enumeration and
-    /// commits the pass as a unit, so paging `enumerateItems` paints nothing
-    /// early: a 2000-item folder stays blank for the full 20 seconds either
-    /// way. Reporting a short prefix and finishing gets those first items on
-    /// screen in about a second, and the rest follows through the working set.
-    private static let firstChunkSize = 100
+    /// fileproviderd commits the pass as a unit and Finder draws nothing until
+    /// it has, so this number, not the folder's size, is what the window waits
+    /// on. It is charged at the expensive rate: an item recorded by an
+    /// enumeration goes through materialization at user-initiated priority,
+    /// measured at roughly 50 ms each against roughly 3 ms for the same item
+    /// arriving later as a change. A hundred of them kept a camera folder blank
+    /// for five seconds after its contents had already been read.
+    ///
+    /// So this wants to be barely enough to prove the folder is not empty.
+    /// Everything else belongs on the cheap path.
+    private static let firstChunkSize = 10
     /// How many items each working-set change batch carries. A batch costs a
     /// round trip through fileproviderd measured at about 200 ms, which argues
     /// for large batches, and it only repaints once it commits, which argues
