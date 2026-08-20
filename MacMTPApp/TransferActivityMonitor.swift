@@ -12,8 +12,8 @@ import OSLog
 /// that.
 @MainActor
 final class TransferActivityMonitor: ObservableObject {
-    /// Slow enough to be invisible on an idle Mac. The app already runs a
-    /// three-second USB scan; this is cheaper than one of those.
+    /// Slow enough to be invisible on an idle Mac — this timer costs less than
+    /// the USB reconcile scan that runs alongside it.
     static let idleInterval: TimeInterval = 2
     /// Fast enough that a rate and a countdown both look live between the
     /// reporter's own updates.

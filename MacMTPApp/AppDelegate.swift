@@ -23,7 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ) -> NSApplication.TerminateReply {
         guard let domainController else { return .terminateNow }
 
-        // Stop the three-second scan before teardown so a scan in flight cannot
+        // Disarm hotplug and the reconcile timer before teardown, so neither a
+        // scan in flight nor a detach event fired by the teardown itself can
         // re-add the domain that is being removed.
         discoveryController?.stopMonitoring()
 

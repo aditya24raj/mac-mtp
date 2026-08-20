@@ -31,10 +31,14 @@ actor LibMTPDeviceDiscovery: MTPDeviceDiscovering {
     /// Reopening a ready device on every scan would contend with the File
     /// Provider extension's MTP session, so cached metadata is reused. Storage
     /// can still change under a connected phone, so refresh it occasionally.
-    private static let scansBetweenMetadataRefreshes = 20
+    ///
+    /// This is measured in elapsed time rather than in scans: hotplug callbacks
+    /// drive scans at whatever rate the USB bus changes, which may be once an
+    /// hour or ten times a second.
+    private static let metadataRefreshInterval: TimeInterval = 60
 
     private var cachedDevicesByUSBKey: [USBKey: MTPDeviceDescriptor]
-    private var scanCount = 0
+    private var lastMetadataRefresh: Date?
 
     init(cachedDevices: [MTPDeviceDescriptor] = []) {
         cachedDevicesByUSBKey = Dictionary(
@@ -54,8 +58,12 @@ actor LibMTPDeviceDiscovery: MTPDeviceDiscovering {
 
     func scan() async throws -> [MTPDeviceDescriptor] {
         let cachedDevicesByUSBKey = self.cachedDevicesByUSBKey
-        scanCount += 1
-        let refreshesMetadata = scanCount % Self.scansBetweenMetadataRefreshes == 0
+        let now = Date()
+        let refreshesMetadata = now.timeIntervalSince(lastMetadataRefresh ?? now)
+            >= Self.metadataRefreshInterval
+        if refreshesMetadata || lastMetadataRefresh == nil {
+            lastMetadataRefresh = now
+        }
         let devices = try await Task.detached(priority: .utility) {
             try Self.scanSynchronously(
                 cachedDevicesByUSBKey: cachedDevicesByUSBKey,

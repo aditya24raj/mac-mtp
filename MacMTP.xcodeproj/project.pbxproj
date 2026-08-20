@@ -15,6 +15,7 @@
 		BA0000000000000000000005 /* MacMTPFileProvider.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = P10000000000000000000002 /* MacMTPFileProvider.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		BA0000000000000000000006 /* LibMTPDeviceDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000005 /* LibMTPDeviceDiscovery.swift */; };
 		BA0000000000000000000007 /* MTPDeviceDiscoveryController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000006 /* MTPDeviceDiscoveryController.swift */; };
+		BA0000000000000000000014 /* USBHotplugMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000013 /* USBHotplugMonitor.swift */; };
 		BS0000000000000000000001 /* FakeDeviceDescriptor.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000001 /* FakeDeviceDescriptor.swift */; };
 		BS0000000000000000000002 /* FakeDeviceDescriptor.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000001 /* FakeDeviceDescriptor.swift */; };
 		BS0000000000000000000003 /* FakeDeviceDescriptor.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000001 /* FakeDeviceDescriptor.swift */; };
@@ -114,6 +115,7 @@
 		A10000000000000000000004 /* MacMTPApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MacMTPApp.entitlements; sourceTree = "<group>"; };
 		A10000000000000000000005 /* LibMTPDeviceDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibMTPDeviceDiscovery.swift; sourceTree = "<group>"; };
 		A10000000000000000000006 /* MTPDeviceDiscoveryController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceDiscoveryController.swift; sourceTree = "<group>"; };
+		A10000000000000000000013 /* USBHotplugMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = USBHotplugMonitor.swift; sourceTree = "<group>"; };
 		A10000000000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A10000000000000000000009 /* TransferActivityMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferActivityMonitor.swift; sourceTree = "<group>"; };
 		A10000000000000000000011 /* TransferWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferWindow.swift; sourceTree = "<group>"; };
@@ -232,6 +234,7 @@
 				A10000000000000000000003 /* DomainController.swift */,
 				A10000000000000000000005 /* LibMTPDeviceDiscovery.swift */,
 				A10000000000000000000006 /* MTPDeviceDiscoveryController.swift */,
+				A10000000000000000000013 /* USBHotplugMonitor.swift */,
 				A10000000000000000000009 /* TransferActivityMonitor.swift */,
 				A10000000000000000000011 /* TransferWindow.swift */,
 				A10000000000000000000012 /* TransferWindowAutomation.swift */,
@@ -471,6 +474,7 @@
 				BA0000000000000000000003 /* DomainController.swift in Sources */,
 				BA0000000000000000000006 /* LibMTPDeviceDiscovery.swift in Sources */,
 				BA0000000000000000000007 /* MTPDeviceDiscoveryController.swift in Sources */,
+				BA0000000000000000000014 /* USBHotplugMonitor.swift in Sources */,
 				BA0000000000000000000009 /* TransferActivityMonitor.swift in Sources */,
 				BA0000000000000000000012 /* TransferWindow.swift in Sources */,
 				BA0000000000000000000013 /* TransferWindowAutomation.swift in Sources */,

@@ -188,9 +188,9 @@ final class DeviceDomainController: ObservableObject {
         resettingRealDeviceIDs.insert(device.stableID)
         defer { resettingRealDeviceIDs.remove(device.stableID) }
 
-        // A discovery scan reconciles every three seconds and may own the
-        // domain operations right now. Waiting keeps the button honest instead
-        // of dropping the click.
+        // A discovery scan reconciles on every USB hotplug event and may own
+        // the domain operations right now. Waiting keeps the button honest
+        // instead of dropping the click.
         guard await waitForRealDeviceSynchronization() else {
             realDeviceErrorMessage =
                 "Finder domains are busy syncing. Try Reset Finder again in a moment."

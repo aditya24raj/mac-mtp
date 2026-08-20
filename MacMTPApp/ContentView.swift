@@ -71,9 +71,11 @@ struct ContentView: View {
 
                 HStack {
                     if let lastScanDate = discoveryController.lastScanDate {
-                        Text("Last scanned \(lastScanDate, style: .relative)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        Text(
+                            "Last scanned \(lastScanDate, style: .relative) · \(discoveryController.monitoringDescription)"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     }
                     Spacer()
                     if discoveryController.isScanning {
