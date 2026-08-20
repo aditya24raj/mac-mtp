@@ -69,6 +69,46 @@ final class MTPMetadataCacheTests: XCTestCase {
         XCTAssertEqual(reloaded.rootItems().first?.name, "Internal shared storage")
     }
 
+    func testReloadingFromDiskRestoresEveryFieldTheIdentifierCannotSupply() throws {
+        let folderID = MTPItemID(storageID: storageID)
+            .appending("DCIM")
+            .appending("100% Camera")
+        let items = [
+            MTPItem(
+                id: folderID,
+                storageID: storageID,
+                parentID: folderID.parent,
+                name: "100% Camera",
+                kind: .folder,
+                size: nil
+            ),
+            MTPItem(
+                id: folderID.appending("IMG_0001.jpg"),
+                storageID: storageID,
+                parentID: folderID,
+                name: "IMG_0001.jpg",
+                kind: .file,
+                size: 4096,
+                modificationDate: Date(timeIntervalSince1970: 1_735_689_600)
+            )
+        ]
+
+        let writer = makeCache()
+        writer.merge(items)
+        writer.flush()
+        writer.waitForPendingWrites()
+
+        // The snapshot stores only what an identifier cannot supply, so the
+        // storage, the parent and the name are rebuilt on the way back in. A
+        // name carrying the escape character is included because that is the
+        // one component whose round trip is not a plain copy.
+        let reloaded = makeCache()
+        for original in items {
+            XCTAssertEqual(reloaded.item(for: original.id), original)
+        }
+        XCTAssertEqual(reloaded.rootItems().map(\.name), ["Internal shared storage"])
+    }
+
     private func makeCache(
         rootName: String = "Internal shared storage",
         maximumItems: Int = 20_000

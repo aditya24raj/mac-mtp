@@ -141,7 +141,13 @@ final class FirstPaintTests: XCTestCase {
                 modificationDate: Date(timeIntervalSince1970: 1_735_689_600)
             )
         }
-        try JSONEncoder().encode(stored).write(to: snapshotURL, options: .atomic)
+        // Written through the cache so the file is in exactly the shape the
+        // extension will find on disk, rather than a hand-rolled copy of the
+        // persisted format that could drift away from it.
+        let writer = MTPMetadataCache(rootItems: [root], snapshotURL: snapshotURL)
+        writer.merge(stored)
+        writer.flush()
+        writer.waitForPendingWrites()
 
         var loaded: MTPMetadataCache?
         measure {
