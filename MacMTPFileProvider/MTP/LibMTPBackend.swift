@@ -326,7 +326,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
             handlesByName = read.handlesByName
         }
 
-        items.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        items.sort(by: MTPItem.precedesInFolderListing)
         let listing = MTPDirectoryListing(items: items, handlesByName: handlesByName)
         listings.store(listing, for: folderID)
         if !items.isEmpty {
