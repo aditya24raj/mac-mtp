@@ -11,6 +11,10 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
     /// Shared by every enumerator in the domain: folders record what they
     /// withheld, and the working set is what delivers it.
     private let remainders = FolderRemainderQueue()
+    /// Carries download progress to the containing app's Transfers panel,
+    /// because Finder's copy sheet shows none. Absent only when the App Group
+    /// is unavailable, which no transfer depends on.
+    private let transferReporter: TransferReporter?
 
     required init(domain: NSFileProviderDomain) {
         self.domain = domain
@@ -51,6 +55,14 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
             backend = UnavailableMTPBackend(detail: "This File Provider domain is unknown.")
             backendDescription = "unknown domain"
         }
+
+        transferReporter = (try? MTPTransferActivityStore.live()).map { store in
+            TransferReporter(
+                store: store,
+                domainIdentifier: domainIdentifier,
+                deviceName: domain.displayName
+            )
+        }
         super.init()
 
         ProviderLog.lifecycle.info(
@@ -62,6 +74,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
         taskRegistry.invalidate()
         backend.invalidate()
         remainders.removeAll()
+        transferReporter?.invalidate()
         ProviderLog.lifecycle.info(
             "Invalidating extension for domain \(self.domain.identifier.rawValue, privacy: .public)"
         )
@@ -157,8 +170,23 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
         let taskRegistry = self.taskRegistry
         ProviderLog.fetch.info("Fetching contents for \(itemIdentifier.rawValue, privacy: .public)")
 
+        // Named and sized from the cached metadata rather than from the fetch
+        // that follows, so the panel can show the file during the seconds a
+        // busy phone can take to produce its first byte. A container is left
+        // out entirely: the fetch below rejects one, and a folder has no
+        // business appearing in a list of downloads even briefly.
+        let cachedItem = backend.cachedItem(for: itemID)
+        let reporter = cachedItem?.kind.isContainer == true ? nil : transferReporter
+        let transferID = reporter?.begin(
+            itemName: cachedItem?.name ?? itemID.name ?? itemIdentifier.rawValue,
+            totalBytes: cachedItem?.size ?? 0
+        )
+
         let reportedProgress = UncheckedSendable(value: progress)
         let transfer = MTPTransferProgress { sent, total in
+            if let transferID {
+                reporter?.update(transferID, transferredBytes: sent, totalBytes: total)
+            }
             let progress = reportedProgress.value
             guard total > 0 else { return }
             progress.totalUnitCount = Int64(total)
@@ -201,12 +229,23 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
                 completion.value(candidate, FileProviderItem(model: model), nil)
                 // A successful callback transfers ownership to File Provider.
                 destination = nil
+                if let transferID {
+                    reporter?.finish(transferID, state: .completed)
+                }
                 ProviderLog.fetch.info(
                     "Fetched \(itemIdentifier.rawValue, privacy: .public) to the File Provider temporary volume"
                 )
             } catch {
                 if let destination {
                     try? FileManager.default.removeItem(at: destination)
+                }
+                if let transferID {
+                    let isCancelled = error is CancellationError || transfer.isCancelled
+                    reporter?.finish(
+                        transferID,
+                        state: isCancelled ? .cancelled : .failed,
+                        detail: isCancelled ? nil : error.localizedDescription
+                    )
                 }
                 ProviderLog.fetch.error(
                     "Content fetch failed for \(itemIdentifier.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)"

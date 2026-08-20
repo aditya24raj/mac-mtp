@@ -3,12 +3,14 @@ import SwiftUI
 struct ContentView: View {
     @ObservedObject var domainController: DeviceDomainController
     @ObservedObject var discoveryController: MTPDeviceDiscoveryController
+    @ObservedObject var transferWindow: TransferWindowController
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 header
                 realDeviceSection
+                transferProgressSection
                 fixtureSection
                 finderSection
 
@@ -155,6 +157,24 @@ struct ContentView: View {
             Spacer()
         }
         .padding(.vertical, 6)
+    }
+
+    private var transferProgressSection: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Finder's copy sheet reads “Preparing to copy” for the whole download and never fills a bar. The Transfers window shows the real byte counts: it opens on its own when a copy starts and closes once it finishes.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Button("Open Transfers Window") {
+                    transferWindow.showOnRequest()
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            Label("Copy progress", systemImage: "arrow.down.circle")
+        }
     }
 
     private var fixtureSection: some View {

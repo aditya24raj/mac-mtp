@@ -3,21 +3,30 @@ import SwiftUI
 @main
 @MainActor
 struct MacMTPApp: App {
+    static let mainWindowIdentifier = "mac-mtp-main"
+
     @StateObject private var domainController = DeviceDomainController()
     @StateObject private var discoveryController = MTPDeviceDiscoveryController()
+    @StateObject private var transferMonitor = TransferActivityMonitor()
+    @StateObject private var transferWindow = TransferWindowController()
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        WindowGroup {
+        // A single `Window` rather than a `WindowGroup`: this app has one main
+        // window, and reopening it should not stack up new copies.
+        Window("Mac MTP", id: Self.mainWindowIdentifier) {
             ContentView(
                 domainController: domainController,
-                discoveryController: discoveryController
+                discoveryController: discoveryController,
+                transferWindow: transferWindow
             )
                 .task {
                     appDelegate.configure(
                         domainController: domainController,
                         discoveryController: discoveryController
                     )
+                    transferMonitor.start()
+                    transferWindow.attach(to: transferMonitor)
                     discoveryController.startMonitoring()
                     await domainController.ensurePlaceholderDomain()
                     if CommandLine.arguments.contains("--reset-fixtures") {

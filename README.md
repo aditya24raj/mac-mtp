@@ -71,6 +71,152 @@ Useful Apple references:
 - [File Provider temporary materialization directory](https://developer.apple.com/documentation/fileprovider/nsfileprovidermanager/temporarydirectoryurl%28%29)
 - [Finder sidebar icon configuration](https://developer.apple.com/documentation/fileprovider/setting-the-finder-sidebar-icon)
 
+## Where copy progress is shown
+
+Dragging a file out of the phone shows no progress in Finder. Its sheet reads
+"Preparing to copy" for the entire download and then completes instantly. This
+is a macOS limitation rather than a provider defect: copying out of a domain
+materializes the whole object first and only then copies the now-local file, and
+the sheet counts only the bytes it writes itself. Google Drive, a first-class
+replicated provider, behaves identically on the same machine. Measured here on
+2026-08-16 with a 597 MB file: `fetchContents` ran for 19.8 s while the
+destination stayed at 0 bytes, then jumped to full size in one step.
+`NSURLUbiquitousItemPercentDownloadedKey` is nil throughout, so Finder's own
+file-icon indicator is indeterminate too — it can show that a download is
+happening, never how far along it is.
+
+What is accurate is the `Progress` the extension returns. Measured on a 103 MB
+file, libmtp's callback fires 1700–1900 times a second with a usable total, and
+the reported fraction tracks the bytes exactly. Double-clicking a file already
+shows a real bar, because the system's own materialization sheet is driven by
+that `Progress`; the copy sheet is separate machinery that is not.
+
+The Transfers panel is where that number becomes visible. It stands in for the
+sheet Finder cannot fill: it opens itself when a download starts and closes as
+soon as the last one finishes — after three quarters of a second, not
+immediately, because a copy of several files is a run of separate fetches and
+closing on the gap between two of them would flap the panel once per file.
+Closing it during a copy keeps it shut for the rest of that copy, and opening it
+by hand takes it out of the automation's hands entirely. It works with every
+other window closed, which is why it is AppKit owned by a controller rather than
+a SwiftUI `Window` scene — a scene's content is only instantiated once it is
+open, so it cannot be what decides to open it.
+
+The panel is shaped like the copy window Finder puts up for the same operation,
+measured off a screenshot showing both windows at once: 400 points wide, content
+inset 16, a 32-point document icon, a bold line, a progress bar under it, the
+file name, and a grey detail line at the bottom. The type is 11 point
+throughout — the same file name runs at the same width in both windows, which
+fixes the body size, and Finder's bold line is that size again in semibold
+rather than a larger one. Finder's bold line names the destination folder; this one reads "Downloading
+from <device>". Two differences from Finder's wording are deliberate. The
+destination is genuinely unknown to a File Provider extension — it is asked for
+an object's contents and Finder decides where the copy lands afterwards, without
+telling it — so this names the source, which is the half that is known. And the
+verb is "downloading" rather than "copying" because Finder's own window says
+"Preparing to copy" for this entire period: two windows describing one operation
+with the same verb and different progress is confusing, and the pull off the
+phone is not the copy. Finder's copy is the sub-second step after it, which is
+what its sheet is waiting for. Opening a file rather than copying it runs the
+same pull, where "copying" would name something that never happens. The detail line carries the
+byte counts, rate, and time remaining that Finder's cannot, which is the entire
+reason the panel exists. There is no ✕ beside the bar, because cancelling means
+reaching back into the extension and nothing in the app can do that yet; Finder's
+window is still on screen and its ✕ still works. The panel holds what is in flight, plus any download that failed: a failure keeps
+it open until it is closed by hand, and brings it back even if the panel was
+dismissed earlier in that copy, because dismissing the progress is not the same
+as declining to be told it broke. Closing the panel is what acknowledges one.
+Cancelled transfers are not reported — somebody pressed ✕ or unplugged the phone,
+and they know. There is no history beyond that, and the panel is sized to the
+point: each row reports the height it
+will actually occupy, which depends on whether its name took one line or two, so
+there is no empty band under the last row. One file with a name that fits on one
+line is 400×116 including the title bar; a name that wraps adds 14.
+
+Two pieces of that layout are built the hard way, both because of the same
+SwiftUI failure. A `Text` in this panel that is allowed to occupy a second line
+aborts the process — AttributeGraph raises a precondition failure inside
+`NSHostingView.layout()` — and it was bisected to exactly that: `lineLimit(1)`
+survives, `lineLimit(2)` and `lineLimit(nil)` do not, with or without a pinned
+height, and whether or not the hosting controller is the one sizing the window.
+So the file name is broken into lines by `TransferNameLines`, which measures with
+the same font and renders each line as its own single-line `Text`; and the panel
+is sized by `TransferWindowContent.contentHeight(activeRows:)`, arithmetic over
+constants the rows are pinned to, rather than by `.preferredContentSize` or a
+`sizeThatFits` query — both of which ask SwiftUI to size the window from inside
+its own layout pass, which is what the abort is.
+
+That bar is drawn from two capsules rather than being a `ProgressView`. The stock
+control is an `NSProgressIndicator` behind a representable, and in the live panel
+it intermittently painted nothing at all: with a copy running, the row showed its
+name and its byte counts with an empty gap where the bar belonged, then drew
+normally for the next file. It could not be reproduced offscreen — not by
+resizing the panel, not by driving it at the reporter's real update rate, not in
+dark mode — which is exactly why the control is gone rather than worked around.
+Two shapes have no view lifecycle to get wrong.
+
+It is an `NSPanel` with `hidesOnDeactivate` off and `.nonactivatingPanel` set,
+ordered in with `orderFrontRegardless()`. Every part of that is load-bearing. The
+copy is started from Finder, so this app is not the active one: a plain window
+ordered front from a background app lands *behind* whatever is frontmost, and a
+panel that did not opt out of `hidesOnDeactivate` would vanish the moment Finder
+came forward. It sits at ordinary window level, so it comes to the front once
+when the copy starts and anything clicked afterwards covers it; floating level
+pinned it above everything for the length of the copy, on top of whatever was
+being read underneath. It is not made key either, so its controls draw in the
+flat inactive greys until it is clicked — the same thing that happens to Finder's
+copy window when it is not frontmost — and taking key to avoid that would pull
+the keyboard out of the Finder window mid-drag.
+
+Clicking the panel activates this app, which `.nonactivatingPanel` does not
+appear to prevent. The consequence lands at the end of the copy: the app is now
+active, its main window is above the Finder window the copy was started from, and
+closing the panel reveals it. So an automatic close that finds the panel still
+key calls `NSApp.deactivate()`, handing the front back to whatever was there
+before. It is conditional on the panel being key — clicking through to the main
+window during a copy is a request to be in this app, and deactivating then would
+throw the person out of it. Neither the activation nor the hand-back can be
+measured in the offscreen harness, which cannot hold activation at all; both were
+established from what happens on a real desktop.
+
+Only one file is ever in the panel at a time, and that is Finder's doing rather
+than a limit here: it materializes a multi-file copy one object at a time, so
+`fetchContents` for the second is not called until the first has finished.
+Nothing would be gained by changing it. `MTPUSBExecutor` funnels every operation
+through a single serial queue because the device has one MTP session, so two
+concurrent fetches would queue behind each other on USB regardless — the second
+row would read "Starting…" for the whole of the first transfer.
+
+Both the panel's opening and its contents run off the monitor's `@Published`
+activity, which publishes in `willSet` — so a subscriber that acts immediately
+reads the *previous* value. Building the panel there made it open reading "No
+transfers in progress" and size itself to that one line; the subscription hops to
+the next run loop turn to avoid it.
+
+Hiding Finder's own "Preparing to copy" window from here is not possible. Its
+scripting dictionary has no progress-window class — `Finder window`, `clipping
+window`, `information window`, `preferences window`, `desktop window`, and
+nothing else — so Apple Events have nothing to address, and the Accessibility
+APIs that could address it are unavailable to sandboxed apps. Doing it would mean
+an unsandboxed helper the user grants Accessibility permission to, matching
+Finder's window by title, and it would take away the only Cancel button a copy
+has, since that window's ✕ is what aborts the transfer.
+
+The two processes are connected through the App Group, which is the only channel
+they share — `fileproviderd` launches the extension, not the app. Each extension
+instance writes one small JSON report for its own domain, so concurrent devices
+cannot overwrite each other and neither side merges anything. Two rules keep that
+off the transfer path: reports are throttled to roughly seven a second rather
+than written per callback, and the write itself is handed to a private queue so
+the blocking libmtp call never waits on the filesystem.
+
+The app reads on a Darwin notification and also polls — every two seconds when
+idle, four times a second during a transfer. The poll is not just a backstop for
+a missed notification: a report also goes stale by the passage of time. An
+extension the system kills mid-download stops heartbeating, and only a clock can
+notice that its transfer is never going to finish. Those are dropped rather than
+shown as failed, since nothing observed them fail.
+
 ## Prerequisites and signing
 
 - macOS 14 or newer
@@ -234,7 +380,7 @@ An isolated 146-item folder shows the same split — 426 ms of MTP work against 
 
 Discovery currently polls rather than using a native hot-plug callback. Before distribution, replace the local Homebrew archives with universal dependencies built for the supported deployment target and complete dependency licensing/notice work.
 
-MTP allows one session per device and a libmtp device handle is not thread-safe, so every operation for a domain is serialized on a single queue. A large download therefore delays metadata requests queued behind it; Finder shows real transfer progress and cancelling a copy aborts the transfer promptly, and a request cancelled while still queued releases its turn without touching USB, but an in-flight transfer cannot run concurrently with an interactive lookup.
+MTP allows one session per device and a libmtp device handle is not thread-safe, so every operation for a domain is serialized on a single queue. A large download therefore delays metadata requests queued behind it; cancelling a copy aborts the transfer promptly and a request cancelled while still queued releases its turn without touching USB, but an in-flight transfer cannot run concurrently with an interactive lookup. Where a download's progress is actually visible is covered above, since Finder's copy sheet does not show it.
 
 Order on that one queue is the only freedom serialization leaves, and plain FIFO
 spent it badly. Finder asks for previews a screenful at a time and each costs

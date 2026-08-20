@@ -27,6 +27,15 @@
 		BS0000000000000000000010 /* PlaceholderDomain.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000004 /* PlaceholderDomain.swift */; };
 		BS0000000000000000000011 /* PlaceholderDomain.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000004 /* PlaceholderDomain.swift */; };
 		BS0000000000000000000012 /* PlaceholderDomain.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000004 /* PlaceholderDomain.swift */; };
+		BS0000000000000000000013 /* TransferActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000005 /* TransferActivity.swift */; };
+		BS0000000000000000000014 /* TransferActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000005 /* TransferActivity.swift */; };
+		BS0000000000000000000015 /* TransferActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000005 /* TransferActivity.swift */; };
+		BA0000000000000000000009 /* TransferActivityMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000009 /* TransferActivityMonitor.swift */; };
+		BA0000000000000000000011 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000002 /* UniformTypeIdentifiers.framework */; };
+		BA0000000000000000000012 /* TransferWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000011 /* TransferWindow.swift */; };
+		BA0000000000000000000013 /* TransferWindowAutomation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* TransferWindowAutomation.swift */; };
+		BT0000000000000000000023 /* TransferWindowAutomation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* TransferWindowAutomation.swift */; };
+		BT0000000000000000000024 /* TransferWindowAutomationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000006 /* TransferWindowAutomationTests.swift */; };
 		BE0000000000000000000001 /* FileProviderExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000001 /* FileProviderExtension.swift */; };
 		BE0000000000000000000002 /* FileProviderEnumerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000002 /* FileProviderEnumerator.swift */; };
 		BE0000000000000000000003 /* FileProviderItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000003 /* FileProviderItem.swift */; };
@@ -68,6 +77,9 @@
 		BT0000000000000000000015 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000002 /* UniformTypeIdentifiers.framework */; };
 		BT0000000000000000000016 /* MTPDeviceDescriptorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000003 /* MTPDeviceDescriptorTests.swift */; };
 		BT0000000000000000000018 /* MTPMetadataCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000004 /* MTPMetadataCacheTests.swift */; };
+		BE0000000000000000000021 /* TransferReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000021 /* TransferReporter.swift */; };
+		BT0000000000000000000021 /* TransferReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000021 /* TransferReporter.swift */; };
+		BT0000000000000000000022 /* TransferActivityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000005 /* TransferActivityTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -103,6 +115,9 @@
 		A10000000000000000000005 /* LibMTPDeviceDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibMTPDeviceDiscovery.swift; sourceTree = "<group>"; };
 		A10000000000000000000006 /* MTPDeviceDiscoveryController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceDiscoveryController.swift; sourceTree = "<group>"; };
 		A10000000000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A10000000000000000000009 /* TransferActivityMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferActivityMonitor.swift; sourceTree = "<group>"; };
+		A10000000000000000000011 /* TransferWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferWindow.swift; sourceTree = "<group>"; };
+		A10000000000000000000012 /* TransferWindowAutomation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferWindowAutomation.swift; sourceTree = "<group>"; };
 		C10000000000000000000001 /* Shared.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Shared.xcconfig; sourceTree = "<group>"; };
 		C10000000000000000000002 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		C10000000000000000000003 /* NativeDependencies.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = NativeDependencies.xcconfig; sourceTree = "<group>"; };
@@ -112,6 +127,7 @@
 		E10000000000000000000004 /* FileProviderSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileProviderSupport.swift; sourceTree = "<group>"; };
 		E10000000000000000000005 /* ProviderLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderLog.swift; sourceTree = "<group>"; };
 		E10000000000000000000020 /* FolderRemainderQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderRemainderQueue.swift; sourceTree = "<group>"; };
+		E10000000000000000000021 /* TransferReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferReporter.swift; sourceTree = "<group>"; };
 		E10000000000000000000006 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		E10000000000000000000007 /* MacMTPFileProvider.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MacMTPFileProvider.entitlements; sourceTree = "<group>"; };
 		E10000000000000000000011 /* MTPItemID.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPItemID.swift; sourceTree = "<group>"; };
@@ -136,10 +152,13 @@
 		S10000000000000000000002 /* MTPDeviceDescriptor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceDescriptor.swift; sourceTree = "<group>"; };
 		S10000000000000000000003 /* MTPDeviceRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceRegistry.swift; sourceTree = "<group>"; };
 		S10000000000000000000004 /* PlaceholderDomain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaceholderDomain.swift; sourceTree = "<group>"; };
+		S10000000000000000000005 /* TransferActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferActivity.swift; sourceTree = "<group>"; };
 		T10000000000000000000001 /* FakeMTPBackendTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeMTPBackendTests.swift; sourceTree = "<group>"; };
 		T10000000000000000000002 /* FileProviderAdapterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileProviderAdapterTests.swift; sourceTree = "<group>"; };
 		T10000000000000000000003 /* MTPDeviceDescriptorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceDescriptorTests.swift; sourceTree = "<group>"; };
 		T10000000000000000000004 /* MTPMetadataCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPMetadataCacheTests.swift; sourceTree = "<group>"; };
+		T10000000000000000000005 /* TransferActivityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferActivityTests.swift; sourceTree = "<group>"; };
+		T10000000000000000000006 /* TransferWindowAutomationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferWindowAutomationTests.swift; sourceTree = "<group>"; };
 		NAT000000000000000000001 /* module.modulemap */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.module-map; path = module.modulemap; sourceTree = "<group>"; };
 		NAT000000000000000000002 /* shim.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = shim.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -150,6 +169,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BA0000000000000000000004 /* FileProvider.framework in Frameworks */,
+				BA0000000000000000000011 /* UniformTypeIdentifiers.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -212,6 +232,9 @@
 				A10000000000000000000003 /* DomainController.swift */,
 				A10000000000000000000005 /* LibMTPDeviceDiscovery.swift */,
 				A10000000000000000000006 /* MTPDeviceDiscoveryController.swift */,
+				A10000000000000000000009 /* TransferActivityMonitor.swift */,
+				A10000000000000000000011 /* TransferWindow.swift */,
+				A10000000000000000000012 /* TransferWindowAutomation.swift */,
 				A10000000000000000000007 /* Info.plist */,
 				A10000000000000000000004 /* MacMTPApp.entitlements */,
 			);
@@ -227,6 +250,7 @@
 				E10000000000000000000004 /* FileProviderSupport.swift */,
 				E10000000000000000000005 /* ProviderLog.swift */,
 				E10000000000000000000020 /* FolderRemainderQueue.swift */,
+				E10000000000000000000021 /* TransferReporter.swift */,
 				G10000000000000000000004 /* MTP */,
 				E10000000000000000000006 /* Info.plist */,
 				E10000000000000000000007 /* MacMTPFileProvider.entitlements */,
@@ -258,6 +282,8 @@
 				E10000000000000000000032 /* MTPThumbnailPolicyTests.swift */,
 				T10000000000000000000003 /* MTPDeviceDescriptorTests.swift */,
 				T10000000000000000000004 /* MTPMetadataCacheTests.swift */,
+				T10000000000000000000005 /* TransferActivityTests.swift */,
+				T10000000000000000000006 /* TransferWindowAutomationTests.swift */,
 			);
 			path = MacMTPTests;
 			sourceTree = "<group>";
@@ -291,6 +317,7 @@
 				S10000000000000000000002 /* MTPDeviceDescriptor.swift */,
 				S10000000000000000000003 /* MTPDeviceRegistry.swift */,
 				S10000000000000000000004 /* PlaceholderDomain.swift */,
+				S10000000000000000000005 /* TransferActivity.swift */,
 			);
 			path = Shared;
 			sourceTree = "<group>";
@@ -437,12 +464,16 @@
 				BS0000000000000000000004 /* MTPDeviceDescriptor.swift in Sources */,
 				BS0000000000000000000007 /* MTPDeviceRegistry.swift in Sources */,
 				BS0000000000000000000010 /* PlaceholderDomain.swift in Sources */,
+				BS0000000000000000000013 /* TransferActivity.swift in Sources */,
 				BA0000000000000000000001 /* MacMTPApp.swift in Sources */,
 				BA0000000000000000000008 /* AppDelegate.swift in Sources */,
 				BA0000000000000000000002 /* ContentView.swift in Sources */,
 				BA0000000000000000000003 /* DomainController.swift in Sources */,
 				BA0000000000000000000006 /* LibMTPDeviceDiscovery.swift in Sources */,
 				BA0000000000000000000007 /* MTPDeviceDiscoveryController.swift in Sources */,
+				BA0000000000000000000009 /* TransferActivityMonitor.swift in Sources */,
+				BA0000000000000000000012 /* TransferWindow.swift in Sources */,
+				BA0000000000000000000013 /* TransferWindowAutomation.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -454,12 +485,14 @@
 				BS0000000000000000000006 /* MTPDeviceDescriptor.swift in Sources */,
 				BS0000000000000000000008 /* MTPDeviceRegistry.swift in Sources */,
 				BS0000000000000000000011 /* PlaceholderDomain.swift in Sources */,
+				BS0000000000000000000014 /* TransferActivity.swift in Sources */,
 				BE0000000000000000000001 /* FileProviderExtension.swift in Sources */,
 				BE0000000000000000000002 /* FileProviderEnumerator.swift in Sources */,
 				BE0000000000000000000003 /* FileProviderItem.swift in Sources */,
 				BE0000000000000000000004 /* FileProviderSupport.swift in Sources */,
 				BE0000000000000000000005 /* ProviderLog.swift in Sources */,
 				BE0000000000000000000020 /* FolderRemainderQueue.swift in Sources */,
+				BE0000000000000000000021 /* TransferReporter.swift in Sources */,
 				BE0000000000000000000006 /* MTPItemID.swift in Sources */,
 				BE0000000000000000000007 /* MTPItem.swift in Sources */,
 				BE0000000000000000000015 /* MTPMetadataCache.swift in Sources */,
@@ -479,7 +512,11 @@
 				BS0000000000000000000005 /* MTPDeviceDescriptor.swift in Sources */,
 				BS0000000000000000000009 /* MTPDeviceRegistry.swift in Sources */,
 				BS0000000000000000000012 /* PlaceholderDomain.swift in Sources */,
+				BS0000000000000000000015 /* TransferActivity.swift in Sources */,
 				BT0000000000000000000001 /* FakeMTPBackendTests.swift in Sources */,
+				BT0000000000000000000022 /* TransferActivityTests.swift in Sources */,
+				BT0000000000000000000023 /* TransferWindowAutomation.swift in Sources */,
+				BT0000000000000000000024 /* TransferWindowAutomationTests.swift in Sources */,
 				BT0000000000000000000016 /* MTPDeviceDescriptorTests.swift in Sources */,
 				BT0000000000000000000018 /* MTPMetadataCacheTests.swift in Sources */,
 				BT0000000000000000000009 /* FileProviderAdapterTests.swift in Sources */,
@@ -488,6 +525,7 @@
 				BT0000000000000000000012 /* FileProviderSupport.swift in Sources */,
 				BT0000000000000000000013 /* ProviderLog.swift in Sources */,
 				BT0000000000000000000020 /* FolderRemainderQueue.swift in Sources */,
+				BT0000000000000000000021 /* TransferReporter.swift in Sources */,
 				BT0000000000000000000002 /* MTPItemID.swift in Sources */,
 				BT0000000000000000000003 /* MTPItem.swift in Sources */,
 				BT0000000000000000000017 /* MTPMetadataCache.swift in Sources */,
