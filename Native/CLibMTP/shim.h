@@ -80,17 +80,59 @@ typedef struct macmtp_child_metadata {
     char *filename;
 } macmtp_child_metadata_t;
 
+static inline int macmtp_compare_children(const void *lhs, const void *rhs) {
+    const uint32_t left = ((const macmtp_child_metadata_t *)lhs)->object_id;
+    const uint32_t right = ((const macmtp_child_metadata_t *)rhs)->object_id;
+    if (left < right) {
+        return -1;
+    }
+    return left > right ? 1 : 0;
+}
+
+/*
+ * Finds a child by object handle. Requires `children` sorted by `object_id`,
+ * which is what the caller below does before it reads any property.
+ *
+ * A response carries one entry per property per child, so a linear scan here
+ * cost a folder its own size squared — measurable CPU on a folder of a few
+ * thousand, all of it inside the one serialized USB queue.
+ */
 static inline macmtp_child_metadata_t *macmtp_find_child(
     macmtp_child_metadata_t *children,
     size_t count,
     uint32_t object_id
 ) {
-    for (size_t index = 0; index < count; index++) {
-        if (children[index].object_id == object_id) {
-            return &children[index];
+    size_t low = 0;
+    size_t high = count;
+    while (low < high) {
+        const size_t middle = low + (high - low) / 2;
+        if (children[middle].object_id < object_id) {
+            low = middle + 1;
+        } else if (children[middle].object_id > object_id) {
+            high = middle;
+        } else {
+            return &children[middle];
         }
     }
     return NULL;
+}
+
+/*
+ * Every string in a property list is owned by this shim. They are released in
+ * one sweep once the list has been read rather than as each one is consumed,
+ * so bailing out partway through a response cannot leak the strings it never
+ * reached.
+ */
+static inline void macmtp_free_prop_strings(
+    macmtp_mtp_object_prop_t *props,
+    int property_count
+) {
+    for (int index = 0; index < property_count; index++) {
+        if (props[index].data_type == MACMTP_DTC_STR) {
+            free(props[index].value.str);
+            props[index].value.str = NULL;
+        }
+    }
 }
 
 static inline int macmtp_query_property(
@@ -98,8 +140,14 @@ static inline int macmtp_query_property(
     uint32_t parent_id,
     uint32_t property,
     macmtp_mtp_object_prop_t **props,
-    int *property_count
+    int *property_count,
+    int *transactions
 ) {
+    *props = NULL;
+    *property_count = 0;
+    if (transactions != NULL) {
+        (*transactions)++;
+    }
     return ptp_mtp_getobjectproplist_generic(
         (macmtp_ptp_params_t *)device->params,
         parent_id,
@@ -113,94 +161,85 @@ static inline int macmtp_query_property(
 }
 
 /*
- * Returns direct-child metadata using four folder-scoped USB transactions
- * instead of one transaction per child. Returns 0 on success and -1 when the
- * device does not support this query shape; callers must retain a fallback.
+ * Returns metadata for the given children of one folder using a folder-scoped
+ * transaction per property instead of a transaction per child. Returns 0 on
+ * success and -1 when the device will not answer this query shape or answers
+ * it in a layout this build cannot read; callers must retain a per-object
+ * fallback either way.
+ *
+ * `known_handles` is the child list the caller already holds from
+ * `LIBMTP_Get_Children`. Passing it in is what removes a fourth transaction:
+ * a depth-one property list describes the folder itself alongside its
+ * children, and this shim used to spend a whole ParentObject query working out
+ * which entries were which when the caller already knew. Measured on a Pixel
+ * 6a's 1924-item camera folder, that query alone was 63 to 108 ms.
+ *
+ * `transactions`, when not NULL, reports how many USB transactions the folder
+ * cost. On this device the cost is dominated by the bytes each property moves
+ * rather than by the number of transactions — ObjectSize alone measured 505 to
+ * 722 ms of a 1229 ms read — so this is a guardrail against adding queries,
+ * not a number to drive to one.
  */
 static inline int macmtp_get_folder_children_metadata(
     LIBMTP_mtpdevice_t *device,
     uint32_t parent_id,
+    const uint32_t *known_handles,
+    size_t known_count,
     macmtp_child_metadata_t **output,
-    size_t *output_count
+    size_t *output_count,
+    int *transactions
 ) {
+    static const uint32_t numeric_properties[] = {
+        MACMTP_PROPERTY_OBJECT_FORMAT,
+        MACMTP_PROPERTY_OBJECT_SIZE,
+    };
+
     macmtp_mtp_object_prop_t *props = NULL;
     int property_count = 0;
     macmtp_child_metadata_t *children = NULL;
-    size_t child_count = 0;
+    int named = 0;
 
     *output = NULL;
     *output_count = 0;
+    if (transactions != NULL) {
+        *transactions = 0;
+    }
 
     if (!macmtp_bulk_metadata_supported()) {
         return -1;
     }
+    if (known_count == 0) {
+        return 0;
+    }
 
-    if (macmtp_query_property(
-            device,
-            parent_id,
-            MACMTP_PROPERTY_PARENT_OBJECT,
-            &props,
-            &property_count
-        ) != 0) {
+    children = calloc(known_count, sizeof(macmtp_child_metadata_t));
+    if (children == NULL) {
         return -1;
     }
-
-    for (int index = 0; index < property_count; index++) {
-        // A property arriving with an unexpected type means this build is
-        // reading a layout it does not understand; trust nothing from it.
-        if (props[index].data_type != MACMTP_DTC_UINT32) {
-            free(props);
-            free(children);
-            return -1;
-        }
-        if (props[index].value.u32 != parent_id) {
-            continue;
-        }
-        macmtp_child_metadata_t *resized = realloc(
-            children,
-            sizeof(macmtp_child_metadata_t) * (child_count + 1)
-        );
-        if (resized == NULL) {
-            free(props);
-            free(children);
-            return -1;
-        }
-        children = resized;
-        memset(&children[child_count], 0, sizeof(macmtp_child_metadata_t));
-        children[child_count].object_id = props[index].object_handle;
-        child_count++;
+    for (size_t index = 0; index < known_count; index++) {
+        children[index].object_id = known_handles[index];
     }
-    free(props);
-    props = NULL;
+    qsort(children, known_count, sizeof(macmtp_child_metadata_t), macmtp_compare_children);
 
-    const uint32_t numeric_properties[] = {
-        MACMTP_PROPERTY_OBJECT_FORMAT,
-        MACMTP_PROPERTY_OBJECT_SIZE,
-    };
     for (size_t property_index = 0;
          property_index < sizeof(numeric_properties) / sizeof(numeric_properties[0]);
          property_index++) {
-        property_count = 0;
         if (macmtp_query_property(
                 device,
                 parent_id,
                 numeric_properties[property_index],
                 &props,
-                &property_count
+                &property_count,
+                transactions
             ) != 0) {
             free(children);
             return -1;
         }
         for (int index = 0; index < property_count; index++) {
             const uint16_t data_type = props[index].data_type;
-            if (data_type == MACMTP_DTC_STR) {
-                // Never leak a string this build did not expect here.
-                free(props[index].value.str);
-                continue;
-            }
             macmtp_child_metadata_t *child = macmtp_find_child(
                 children,
-                child_count,
+                known_count,
                 props[index].object_handle
             );
             if (child == NULL) {
@@ -216,39 +255,47 @@ static inline int macmtp_get_folder_children_metadata(
                 child->object_size = props[index].value.u32;
             }
         }
+        /* Never leak a string this build did not expect here. */
+        macmtp_free_prop_strings(props, property_count);
         free(props);
-        props = NULL;
     }
 
-    property_count = 0;
     if (macmtp_query_property(
             device,
             parent_id,
             MACMTP_PROPERTY_OBJECT_FILE_NAME,
             &props,
-            &property_count
+            &property_count,
+            transactions
         ) != 0) {
         free(children);
         return -1;
     }
     for (int index = 0; index < property_count; index++) {
-        if (props[index].data_type != MACMTP_DTC_STR) {
+        macmtp_child_metadata_t *child;
+        if (props[index].data_type != MACMTP_DTC_STR || props[index].value.str == NULL) {
             continue;
         }
-        macmtp_child_metadata_t *child = macmtp_find_child(
-            children,
-            child_count,
-            props[index].object_handle
-        );
-        if (child != NULL && props[index].value.str != NULL) {
+        child = macmtp_find_child(children, known_count, props[index].object_handle);
+        if (child != NULL && child->filename == NULL) {
             child->filename = strdup(props[index].value.str);
+            named++;
         }
-        free(props[index].value.str);
     }
+    macmtp_free_prop_strings(props, property_count);
     free(props);
 
+    /* A response that carried entries but produced no name for any child means
+       this build is not reading the layout it thinks it is. Dropping the whole
+       folder is the only safe reading of that, since the alternative is a
+       listing of nameless objects. */
+    if (property_count > 0 && named == 0) {
+        free(children);
+        return -1;
+    }
+
     *output = children;
-    *output_count = child_count;
+    *output_count = known_count;
     return 0;
 }
 

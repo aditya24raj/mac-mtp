@@ -37,7 +37,7 @@ Finder → File Provider extension → MTPBackend → LibMTPBackend → libmtp/l
 
 Item identity is the storage plus the object's path. MTP object handles were the obvious choice, and the spec treats them as the identity, but this responder renumbers them: observed on a Pixel 6a inside a single connection, `DCIM/Camera` moved from handle 27 to 4804 while handle 27 was reassigned to a different folder. A cached handle can therefore resolve to the *wrong* object rather than merely a missing one, which would mean Finder copying the wrong bytes. File Provider separately requires item identifiers to stay stable across extension relaunches, which handle-derived identifiers cannot promise. Handles are still used, but only as a per-session cache discovered by listing a folder, and a content fetch re-reads the object's name and size to confirm the handle still names it before transferring. Thumbnails skip that check and self-heal instead, because at 13 ms each a verification round trip would double their cost and a stale preview corrects itself.
 
-The real backend maintains a bounded durable metadata snapshot for synchronous File Provider lookups, serializes USB operations through a persistent uncached per-domain session, and downloads a file into File Provider's temporary volume when Finder materializes it. A download reports transferred bytes to Finder's copy progress and aborts from libmtp's progress callback when Finder cancels it. Folder enumeration always starts from live child handles; the durable cache is never treated as folder contents. Small folders read metadata individually, while containers with at least 100 children — storage roots included, since MTP reports their objects with parent object 0 — use a depth-one bulk MTP property query and then serve Finder's pages from that verified live snapshot. Devices that reject the bulk query retain the slower per-item fallback. Isolated handles for objects Android removed before their metadata could be read are skipped.
+The real backend maintains a bounded durable metadata snapshot for synchronous File Provider lookups, serializes USB operations through a persistent uncached per-domain session, and downloads a file into File Provider's temporary volume when Finder materializes it. A download reports transferred bytes to Finder's copy progress and aborts from libmtp's progress callback when Finder cancels it. Folder enumeration always starts from live child handles; the durable cache is never treated as folder contents. Containers with at least eight children — storage roots included, since MTP reports their objects with parent object 0 — use a depth-one bulk MTP property query and then serve Finder's pages from that verified live snapshot; only folders below that read metadata one object at a time. Devices that reject the bulk query retain the slower per-item fallback, and a device that fails to answer it three folders running stops being asked. Isolated handles for objects Android removed before their metadata could be read are skipped.
 
 An object is only addressable after its parent folder has been listed in the current MTP session. Measured on a Pixel 6a: from a fresh session that listed only the storage root, requesting metadata, a thumbnail, or content for a photo in `DCIM/Camera` fails on all three, and listing that folder fails too; walking the storage root, then `DCIM`, then `Camera` makes every one of them succeed. The durable metadata snapshot is what makes this reachable, since it answers lookups without touching USB and so lets File Provider ask to open a file whose folder this process never listed — which is exactly what happens after a reconnect or an extension relaunch. The backend therefore walks the cached ancestor chain and lists any container the session has not listed yet before touching an object.
 
@@ -47,7 +47,7 @@ Finder previews come from `NSFileProviderThumbnailing`, backed by libmtp's embed
 
 That last rule only applies until a device answers once. libmtp reports "this object has no embedded preview" and "the request failed" the same way, so a phone that is locked or whose session is contended produces a run of misses indistinguishable from a responder that cannot do thumbnails at all — observed on a Pixel 6a that had been serving them ten at a time, backed off after a burst of session failures, which took every icon in view generic for a minute. Finder caches a reported absence, so they stayed generic well after the minute was up. One preview settles that the responder implements the request, and after that no run of misses is allowed to withdraw previews again.
 
-The shim reproduces libmtp structure layouts that are not part of its public headers, so a different libmtp could return plausible but wrong names and sizes instead of an error. Three checks contain that: the shim refuses to run unless the compiled-against libmtp matches the pinned version, it rejects any property whose PTP data type is not the expected one, and the backend re-reads a sample of each bulk result through the supported per-object call before trusting it. A sample that disagrees disables the bulk path for the rest of the session and falls back.
+The shim reproduces libmtp structure layouts that are not part of its public headers, so a different libmtp could return plausible but wrong names and sizes instead of an error. Three checks contain that: the shim refuses to run unless the compiled-against libmtp matches the pinned version, it ignores any property whose PTP data type is not the expected one and refuses a response that names no child at all, and the backend re-reads a sample of a bulk result through the supported per-object call before trusting it. A sample that disagrees disables the bulk path for the rest of the session and falls back. That sample is taken once per device rather than once per folder, because what it tests is whether this build reads this libmtp's layout — a fact about the process, not about the folder — and a run where every sampled object had already been deleted is recorded as proving nothing rather than as agreement.
 
 ## Why this matches current File Provider behavior
 
@@ -374,9 +374,73 @@ Nothing about the fill's pace is the provider's to tune. Each 250-item batch is 
 
 The 2.3 seconds before that first paint is the device, and it does not decompose the way the two calls suggest. Listing the folder's child handles measured 1420 ms and the bulk property query 1197 ms, and since only the second carries metadata — the first exists to confirm it — serving the bulk read alone and confirming it afterwards looked like it should halve the wait. It does not. Measured that way the bulk query on the same folder took 2890 ms by itself and first paint got worse, 2.3 seconds to 3.0 seconds: listing the children is what makes the responder produce that folder, and the bulk query was cheap because it followed one. The total is the same either way, so the two reads are not separable and neither can be moved off the interactive path. The attempt also charged every small folder a bulk read it then discarded, 22 ms of a 24 ms folder and 101 ms of a 393 ms one. MTP additionally takes no offset or limit on either call, so there is no partial read to ask for. First paint is therefore floored by reading the whole folder, and only a durable per-folder listing could beat it.
 
+What that floor is made of turned out to be partly ours, though not in the way it first looked. Reading a folder used to cost seven USB transactions plus one per child below the cutoff: the shim asked for one property at a time — parent, format, size, filename — and the backend then read three entries back through `LIBMTP_Get_Filemetadata` to confirm the layout. It is now three transactions plus, on a device's first bulk folder only, those same three.
+
+**The transaction count was the wrong thing to attack, and measuring it on a phone is what showed that.** PTP's `GetObjectPropList` takes `0xFFFFFFFF` for "every property", which libmtp passes itself, so one depth-one call should have described a whole folder. On a Pixel 6a it does not. Asked at depth one for a folder that has children it answers `0xA801 INVALID_OBJECT_PROP_CODE` — reproducibly, for `Pictures` and `DCIM/Camera` alike, with or without a group code — while answering the same request at depth zero, and answering it at depth one for `Download`. Whatever separates those, it is not something a provider can rely on.
+
+More to the point, it loses even where it works. `Download` served all-properties in one transaction in 14.9 ms against 5.7 ms for four single-property transactions, because the response carries eleven properties per object where four are wanted. **On this device a transaction costs one to two milliseconds and the payload costs everything else**, so collapsing four transactions into one trades a few milliseconds of overhead for several times the bytes. The attempt was reverted. What it cost while it was in was a failed transaction per folder: 73 ms on the camera folder, and more than the entire read on a small one.
+
+Pricing the individual queries is what the exercise was actually worth. Against `DCIM/Camera`, 1924 children:
+
+| property | time |
+| --- | --- |
+| `ObjectSize` 0xDC04 | 505–722 ms |
+| `DateModified` 0xDC09 | 525–581 ms |
+| `ParentObject` 0xDC0B | 63–108 ms |
+| `Filename` 0xDC07 | 83–95 ms |
+| `ObjectFormat` 0xDC02 | 66 ms |
+| `DateCreated` 0xDC08 | unsupported, 96 ms wasted |
+
+Two things fall out of that table. `ParentObject` was pure redundancy — a depth-one list describes the folder itself and sometimes other parents' objects, and the shim was spending a transaction working out which entries were children when `LIBMTP_Get_Children` had already said so. Handing that list in removes the query. And **`ObjectSize` is most of what a folder costs**: 505–722 ms of a 1229 ms read, which is Android stat-ing every file. Nothing here avoids it, but it is where a future attempt belongs rather than at the transaction count. Modification dates are priced by the same table and deliberately not bought: `DateModified` is a fourth transaction at 43% of the whole read, so a bulk-read folder still shows `FileProviderItem`'s placeholder date.
+
+Measured end to end, clean process per reading, three runs:
+
+| folder | children | before | after | |
+| --- | --- | --- | --- | --- |
+| `DCIM/Camera` | 1924 | 1229 ms | 1024–1074 ms | 1.2× |
+| `Pictures/Screenshots` | 148 | 113 ms | 53 ms | 2.1× |
+| `Pictures` | 31 | 273 ms | 9.7–14.6 ms | ~23× |
+| `wallpapers` | 25 | 330 ms | 8.2–10.7 ms | ~33× |
+| `Download` | 17 | 71 ms | 5.6–9.5 ms | ~10× |
+| `Books/science` | 13 | 26 ms | 4.7 ms | 5.5× |
+
+The two largest folders were over the old cutoff and already read in bulk; their gain is the dropped `ParentObject` query. Everything below a hundred children was reading metadata one object at a time, and that is where the order of magnitude is. Per-object metadata measured 2 to 29 ms per child on this phone, so the old cutoff of a hundred was charging a 31-item folder a quarter of a second to answer what three transactions answer in ten milliseconds.
+
+That is what moved the cutoff to eight, and the same measurements say eight is still conservative: three transactions cost about 5 ms on the smallest folders tested, against 2 ms per child. It is left there because the first bulk folder on a device also pays verification, which is the other change. That sample tests whether this build reads this libmtp's structure layout — a fact about the process, not about the folder — so it now runs once per device rather than once per folder, and a run where every sampled object had already been deleted is recorded as proving nothing rather than as agreement. At the measured per-object rates those three reads were costing 12 to 87 ms of every folder listing; on `wallpapers` that was 40 ms against an 11.6 ms read.
+
+Then the same build was watched through Finder against the same phone, and the folder that matters took about six seconds to show its first rows. The log says where they went:
+
+```
+21:03:04.423  Enumerating path:00010001/DCIM/Camera
+21:03:08.491  Listed 1924 child handles in 4068 ms
+21:03:09.486  Loaded 1924 items with bulk folder metadata in 994 ms over 3 USB transaction(s)
+21:03:09.699  Enumerated 5 stable items for path:00010001/DCIM/Camera in 5276 ms
+```
+
+**`LIBMTP_Get_Children` is 4068 ms of that, and the metadata read this section is about is 994 ms.** The standalone benchmark had measured the same call at 8 to 10 ms, and that number was wrong in a way worth naming: the harness walks the tree to find a folder before it measures one, so every timing it took was of a *second* `GetObjectHandles` on a folder Android had already produced. A cold one on 1924 children is four seconds. Nothing above touches it, and no rearrangement of the property queries can, because the child list is what makes the responder produce the folder in the first place.
+
+Watched end to end, cold domain, one folder per row:
+
+| folder | children | enumeration | of which `Get_Children` | metadata | transactions |
+| --- | --- | --- | --- | --- | --- |
+| storage root | 26 | 125 ms | 86 ms | 27 ms | 3 |
+| `Pictures` | 31 | 113 ms | 88 ms | 12 ms | 3 |
+| `Download` | 17 | 83 ms | 53 ms | 21 ms | 3 |
+| `wallpapers` | 25 | 81 ms | 51 ms | 25 ms | 3 |
+| `DCIM` | 4 | 51 ms | 28 ms | 20 ms | per-object |
+| `DCIM/Camera` | 1924 | 5276 ms | 4068 ms | 994 ms | 3 |
+
+Two things to read off it. The metadata numbers match the standalone benchmark exactly — `Pictures` at 12 ms against 11.7 ms — so the three-transaction read is doing on a live domain what it did on the bench. And **`Get_Children` is now the majority of every small folder's open**, 51 to 88 ms against metadata's 12 to 27 ms. Further work on the property queries buys nothing there; the floor moved.
+
+The first chunk of five bought nothing visible on the camera folder either, for the same reason: the wait was the device, not replication, and five items handed over at 5276 ms paint no sooner than twenty-five would have. It is not wrong, it is invisible, and the case it was chosen against — a folder whose first paint is dominated by per-item materialization — is not the case a cold large folder actually is.
+
+What all of this points at is the durable per-folder listing named earlier as the only thing that could beat first paint, and half of it now exists: a folder is already served from a listing it has read before, with the re-read owed back through the change feed. Persisting that cache past extension restarts and reconnects is what would let a second visit to a 1924-item folder skip four seconds of `GetObjectHandles` rather than pay it again.
+
+The shim's own bookkeeping was quadratic and had not needed to be: every property is attached to a child looked up by handle, and that lookup was a linear scan. Sorting the children once by handle makes it a binary search. It is a small number next to the table above, which is why it is worth naming as the reason not to reach for it first.
+
 A consequence is that browsed folder contents enter the working set, where previously only storage roots did. That bound exists because publishing everything at connect made fileproviderd ingest tens of thousands of records ahead of interactive requests; streaming 250 at a time after a folder has already painted is a different cost, but it is a departure from that policy rather than an exception the policy anticipated.
 
-An isolated 146-item folder shows the same split — 426 ms of MTP work against 2.2 seconds of replication. That replication cost is repaid on every reconnect because disconnecting removes the domain; keeping domains registered would avoid it at the price of phones lingering in Finder and replicas accumulating per device. Metadata is learned as folders are browsed. Very large folders use a version-pinned libmtp bulk-property shim; an incompatible device or libmtp falls back to serialized per-object metadata and can therefore remain slow. Disconnecting a phone removes its domain and local File Provider replica, while reconnecting recreates the same stable domain identity. Domain cleanup requires the app process to remain running; closing its window is supported, but explicitly quitting the app also stops USB monitoring. File Provider domains intentionally outlive their containing app, so stopping from Xcode alone does not remove an already registered real-device Location.
+An isolated 146-item folder shows the same split — 426 ms of MTP work against 2.2 seconds of replication. That replication cost is repaid on every reconnect because disconnecting removes the domain; keeping domains registered would avoid it at the price of phones lingering in Finder and replicas accumulating per device. Metadata is learned as folders are browsed. Folders use a version-pinned libmtp bulk-property shim; an incompatible device or libmtp falls back to serialized per-object metadata and can therefore remain slow. Disconnecting a phone removes its domain and local File Provider replica, while reconnecting recreates the same stable domain identity. Domain cleanup requires the app process to remain running; closing its window is supported, but explicitly quitting the app also stops USB monitoring. File Provider domains intentionally outlive their containing app, so stopping from Xcode alone does not remove an already registered real-device Location.
 
 Discovery currently polls rather than using a native hot-plug callback. Before distribution, replace the local Homebrew archives with universal dependencies built for the supported deployment target and complete dependency licensing/notice work.
 
