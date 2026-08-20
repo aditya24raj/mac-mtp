@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// Durable metadata learned while browsing a device.
 ///
@@ -34,10 +35,19 @@ final class MTPMetadataCache: @unchecked Sendable {
         orderedRootIDs = rootItems.map(\.id)
         rootIDs = Set(orderedRootIDs)
 
+        // Timed because this runs inside the extension's initializer, which is
+        // on the path to a folder's first paint: macOS builds the extension when
+        // Finder first touches the domain, and nothing can be answered until
+        // this returns. The bound above is 20,000 items, so this is the largest
+        // fixed cost in a cold open and it had never been measured.
+        let decodeStart = DispatchTime.now()
         let storedItems = (try? JSONDecoder().decode(
             [MTPItem].self,
             from: Data(contentsOf: snapshotURL)
         )) ?? []
+        Logger(subsystem: "dev.macmtp.prototype", category: "extension").info(
+            "Decoded \(storedItems.count, privacy: .public) snapshot items in \((DispatchTime.now().uptimeNanoseconds &- decodeStart.uptimeNanoseconds) / 1_000_000, privacy: .public) ms"
+        )
         itemsByID = Dictionary(storedItems.map { ($0.id, $0) }) { _, latest in latest }
         for item in rootItems {
             itemsByID[item.id] = item
