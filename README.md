@@ -235,3 +235,25 @@ An isolated 146-item folder shows the same split — 426 ms of MTP work against 
 Discovery currently polls rather than using a native hot-plug callback. Before distribution, replace the local Homebrew archives with universal dependencies built for the supported deployment target and complete dependency licensing/notice work.
 
 MTP allows one session per device and a libmtp device handle is not thread-safe, so every operation for a domain is serialized on a single queue. A large download therefore delays metadata requests queued behind it; Finder shows real transfer progress and cancelling a copy aborts the transfer promptly, and a request cancelled while still queued releases its turn without touching USB, but an in-flight transfer cannot run concurrently with an interactive lookup.
+
+Order on that one queue is the only freedom serialization leaves, and plain FIFO
+spent it badly. Finder asks for previews a screenful at a time and each costs
+about 13 ms, so a folder opened while a previous folder's thumbnails were still
+draining waited behind every one of them before its own child list even started —
+a wait proportional to however many previews happened to be outstanding, not to
+anything about the folder being opened. `MTPUSBScheduler` therefore holds two
+lanes and takes interactive work first: enumeration, metadata, and transfers in
+one, previews in the other. What that removes is the backlog, not the call in
+front of it. A blocking libmtp call cannot be preempted once it has started, so
+an opened folder still waits for the one operation in flight, and delaying a
+preview costs a generic icon that the next enumeration corrects. The listing a
+thumbnail may have to do first to make its object addressable stays interactive,
+since it happens at most once per folder per freshness window where previews
+arrive by the dozen.
+
+Note that this is not the fix for the stalls measured during a working-set fill.
+That theory was tested and did not survive: the thumbnails were 1.7 seconds late
+to the stall and a batch landed while they were still draining, and the fill's
+cadence is fileproviderd's persist scheduling rather than anything queued here.
+The lanes are for the interactive request arriving behind a backlog, which is a
+different complaint that happens to involve the same queue.

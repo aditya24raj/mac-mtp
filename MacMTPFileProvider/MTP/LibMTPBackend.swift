@@ -214,7 +214,13 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
 
     private func readThumbnail(for id: MTPItemID) async throws -> Data? {
         guard let handle = try await resolveHandle(for: id) else { return nil }
-        return try await session.perform { device in
+        // The one call in this file that yields. Finder asks for previews a
+        // screenful at a time, so this is the only operation that ever forms a
+        // backlog long enough to hold up a folder someone just opened. The
+        // listing `resolveHandle` may have needed above is left interactive: it
+        // happens at most once per folder per freshness window, where these
+        // arrive by the dozen.
+        return try await session.perform(lane: .deferrable) { device in
             var pointer: UnsafeMutablePointer<UInt8>?
             var size: UInt32 = 0
             let result = LIBMTP_Get_Thumbnail(device, handle, &pointer, &size)
@@ -726,9 +732,10 @@ private final class LibMTPDeviceSession: @unchecked Sendable {
     }
 
     func perform<Output: Sendable>(
+        lane: MTPUSBScheduler.Lane = .interactive,
         _ operation: @escaping @Sendable (UnsafeMutablePointer<LIBMTP_mtpdevice_t>) throws -> Output
     ) async throws -> Output {
-        try await MTPUSBExecutor.shared.perform { [device] in
+        try await MTPUSBExecutor.shared.perform(lane: lane) { [device] in
             let handle = try MTPDeviceHandleRegistry.shared.handle(for: device)
             // A failed operation must not close the handle. Releasing it makes
             // every later open in this process return a session whose requests
@@ -799,23 +806,26 @@ private final class MTPBulkMetadataSupport: @unchecked Sendable {
 private final class MTPUSBExecutor: @unchecked Sendable {
     static let shared = MTPUSBExecutor()
 
-    private let queue = DispatchQueue(label: "dev.mac-mtp.usb", qos: .userInitiated)
+    private let scheduler = MTPUSBScheduler(
+        queue: DispatchQueue(label: "dev.mac-mtp.usb", qos: .userInitiated)
+    )
 
     private init() {
         LIBMTP_Init()
     }
 
     func perform<Output: Sendable>(
+        lane: MTPUSBScheduler.Lane = .interactive,
         _ operation: @escaping @Sendable () throws -> Output
     ) async throws -> Output {
-        // One MTP session per device means every operation shares this queue. A
-        // slow transfer therefore leaves interactive requests waiting behind it,
-        // so a cancelled request must not still claim its turn on USB when the
-        // queue finally reaches it.
+        // One MTP session per device means every operation shares this
+        // scheduler. A slow transfer therefore leaves interactive requests
+        // waiting behind it, so a cancelled request must not still claim its
+        // turn on USB when the queue finally reaches it.
         let state = CancellationState()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                queue.async {
+                scheduler.enqueue(lane: lane) {
                     guard !state.isCancelled else {
                         continuation.resume(throwing: CancellationError())
                         return
