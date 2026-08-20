@@ -14,6 +14,10 @@ protocol MTPBackend: Sendable {
         limit: Int
     ) async throws -> MTPItemPage
     func item(for id: MTPItemID) async throws -> MTPItem
+    /// Re-reads a folder that was served from a stale listing and reports what
+    /// changed. Nobody is waiting on this, so a backend that touches hardware
+    /// should run it behind whatever an interactive request would use.
+    func refreshListing(of itemID: MTPItemID) async throws -> MTPListingChanges
     func fetchContents(
         of id: MTPItemID,
         to destination: URL,
@@ -28,6 +32,11 @@ protocol MTPBackend: Sendable {
 
 extension MTPBackend {
     func invalidate() {}
+
+    /// A backend that never serves a stale page is never asked to refresh one.
+    func refreshListing(of itemID: MTPItemID) async throws -> MTPListingChanges {
+        .none
+    }
 
     func thumbnail(for id: MTPItemID) async throws -> Data? { nil }
 
@@ -53,6 +62,34 @@ extension MTPBackend {
 struct MTPItemPage: Equatable, Sendable {
     let items: [MTPItem]
     let nextOffset: Int?
+    /// Set when these items came from a folder read old enough that the backend
+    /// wants it re-read. The page is served anyway — waiting on the device is
+    /// the cost this avoids — and the caller owes the re-read back through the
+    /// change feed. Only ever set on the page that starts an enumeration.
+    let isStale: Bool
+
+    init(items: [MTPItem], nextOffset: Int?, isStale: Bool = false) {
+        self.items = items
+        self.nextOffset = nextOffset
+        self.isStale = isStale
+    }
+}
+
+/// What re-reading a folder turned up against the listing Finder was shown.
+struct MTPListingChanges: Equatable, Sendable {
+    /// Items that are new, or whose metadata moved.
+    let changed: [MTPItem]
+    /// Items the folder no longer holds.
+    ///
+    /// Only ever populated from a re-read that accounted for the whole folder.
+    /// A listing that gave up partway would otherwise report its own missing
+    /// tail as deleted, and a file vanishing from Finder that still exists on
+    /// the phone is a worse failure than one that lingers.
+    let removed: [MTPItemID]
+
+    static let none = MTPListingChanges(changed: [], removed: [])
+
+    var isEmpty: Bool { changed.isEmpty && removed.isEmpty }
 }
 
 /// Carries byte counts out of an in-flight transfer and a cancellation flag back

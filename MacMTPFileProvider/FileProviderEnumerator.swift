@@ -82,9 +82,7 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
                 ProviderLog.enumeration.info(
                     "Enumerated \(items.count) stable items for \(containerIdentifier.rawValue, privacy: .public) in \(Self.milliseconds(since: start)) ms"
                 )
-                if let remainder = result.remainder {
-                    self?.armRemainder(remainder)
-                }
+                self?.armRemainder(result)
             } catch is CancellationError {
                 ProviderLog.enumeration.debug(
                     "Cancelled enumeration for \(containerIdentifier.rawValue, privacy: .public)"
@@ -148,19 +146,27 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
             defer { taskRegistry.finish(token) }
             do {
                 try Task.checkCancellation()
-                // Never offset zero, so this reads the same folder snapshot the
-                // first chunk came from rather than starting a fresh device read
-                // partway through filling the window.
-                let batch = try await backend.childrenPage(
-                    of: pending.folder,
-                    offset: pending.resumeAt,
-                    limit: Self.changeBatchSize
-                )
-                try Task.checkCancellation()
-                remainders.advance(pending.folder, resumeAt: batch.nextOffset)
-                if !batch.items.isEmpty {
-                    observer.value.didUpdate(batch.items.map(FileProviderItem.init(model:)))
+                if let resumeAt = pending.resumeAt {
+                    try await Self.streamMore(
+                        of: pending.folder,
+                        resumeAt: resumeAt,
+                        backend: backend,
+                        remainders: remainders,
+                        observer: observer.value,
+                        entry: entry,
+                        idle: idle
+                    )
+                } else {
+                    try await Self.refresh(
+                        pending.folder,
+                        backend: backend,
+                        remainders: remainders,
+                        observer: observer.value,
+                        entry: entry,
+                        idle: idle
+                    )
                 }
+                try Task.checkCancellation()
                 // `moreComing` makes the system come straight back for the next
                 // batch, so folders keep filling without another signal.
                 observer.value.finishEnumeratingChanges(
@@ -168,9 +174,6 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
                     moreComing: !remainders.isEmpty
                 )
                 remainders.recordBatchCompletion()
-                ProviderLog.enumeration.info(
-                    "Streamed \(batch.items.count) more items of \(pending.folder.rawValue, privacy: .public), resuming at \(batch.nextOffset ?? -1, privacy: .public): \(Self.milliseconds(since: entry), privacy: .public) ms of work, \(idle ?? -1, privacy: .public) ms waiting for the system"
-                )
             } catch is CancellationError {
                 ProviderLog.enumeration.debug(
                     "Cancelled change enumeration for \(containerIdentifier.rawValue, privacy: .public)"
@@ -179,9 +182,9 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
                 // The folder keeps whatever it already shows. Retiring it stops
                 // a folder that cannot be read from blocking every other one
                 // behind it in the queue.
-                remainders.advance(pending.folder, resumeAt: nil)
+                remainders.finishRefresh(pending.folder)
                 ProviderLog.enumeration.error(
-                    "Could not stream the rest of \(pending.folder.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                    "Could not deliver what \(pending.folder.rawValue, privacy: .public) owed: \(error.localizedDescription, privacy: .public)"
                 )
                 observer.value.finishEnumeratingChanges(
                     upTo: self?.nextAnchor(after: sequence) ?? Self.encode(sequence + 1),
@@ -191,6 +194,68 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
             }
         }
         token.install(task)
+    }
+
+    /// Hands over one more batch of a folder that was reported short.
+    private static func streamMore(
+        of folder: MTPItemID,
+        resumeAt: Int,
+        backend: any MTPBackend,
+        remainders: FolderRemainderQueue,
+        observer: NSFileProviderChangeObserver,
+        entry: DispatchTime,
+        idle: Int?
+    ) async throws {
+        // Never offset zero, so this reads the same folder snapshot the first
+        // chunk came from rather than starting a fresh device read partway
+        // through filling the window.
+        let batch = try await backend.childrenPage(
+            of: folder,
+            offset: resumeAt,
+            limit: changeBatchSize
+        )
+        try Task.checkCancellation()
+        remainders.advance(folder, resumeAt: batch.nextOffset)
+        if !batch.items.isEmpty {
+            observer.didUpdate(batch.items.map(FileProviderItem.init(model:)))
+        }
+        ProviderLog.enumeration.info(
+            "Streamed \(batch.items.count) more items of \(folder.rawValue, privacy: .public), resuming at \(batch.nextOffset ?? -1, privacy: .public): \(Self.milliseconds(since: entry), privacy: .public) ms of work, \(idle ?? -1, privacy: .public) ms waiting for the system"
+        )
+    }
+
+    /// Re-reads a folder that was served from a listing already out of date and
+    /// corrects what Finder is showing.
+    ///
+    /// This is the half of the trade that makes serving a stale listing honest:
+    /// the folder paints immediately from what was already known, and the
+    /// device read that would have been waited on arrives here instead. Unlike
+    /// a fill, this touches the device, so it is retired whether or not it
+    /// found anything.
+    private static func refresh(
+        _ folder: MTPItemID,
+        backend: any MTPBackend,
+        remainders: FolderRemainderQueue,
+        observer: NSFileProviderChangeObserver,
+        entry: DispatchTime,
+        idle: Int?
+    ) async throws {
+        let changes = try await backend.refreshListing(of: folder)
+        try Task.checkCancellation()
+        remainders.finishRefresh(folder)
+        if !changes.changed.isEmpty {
+            observer.didUpdate(changes.changed.map(FileProviderItem.init(model:)))
+        }
+        if !changes.removed.isEmpty {
+            observer.didDeleteItems(
+                withIdentifiers: changes.removed.map {
+                    NSFileProviderItemIdentifier($0.fileProviderIdentifier)
+                }
+            )
+        }
+        ProviderLog.enumeration.info(
+            "Re-read \(folder.rawValue, privacy: .public): \(changes.changed.count, privacy: .public) changed, \(changes.removed.count, privacy: .public) gone, \(Self.milliseconds(since: entry), privacy: .public) ms of work, \(idle ?? -1, privacy: .public) ms waiting for the system"
+        )
     }
 
     private static func milliseconds(
@@ -210,17 +275,23 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
         completionHandler(Self.encode(sequenceLock.withLock { sequence }))
     }
 
-    /// Queues a folder's withheld items and asks the system to come collect
-    /// them. Only the first batch needs a signal; `moreComing` drives the rest.
-    private func armRemainder(_ remainder: Remainder) {
-        remainders.arm(remainder.folder, resumeAt: remainder.resumeAt)
+    /// Queues what this enumeration left owing — items it withheld, a re-read
+    /// of the folder it served stale, or both — and asks the system to come
+    /// collect it. Only the first batch needs a signal; `moreComing` drives the
+    /// rest.
+    private func armRemainder(_ result: ChunkResult) {
+        guard let folder = result.folder, result.resumeAt != nil || result.isStale else {
+            return
+        }
+        remainders.arm(folder, resumeAt: result.resumeAt, needsRefresh: result.isStale)
         guard let manager else { return }
         manager.signalEnumerator(for: .workingSet) { error in
             guard let error else { return }
             // The folder is now showing a prefix that it claimed was complete,
-            // and nothing is coming to correct it until Finder reopens it.
+            // or a listing known to be out of date, and nothing is coming to
+            // correct it until Finder reopens it.
             ProviderLog.enumeration.error(
-                "Could not signal the rest of \(remainder.folder.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                "Could not signal what \(folder.rawValue, privacy: .public) still owes: \(error.localizedDescription, privacy: .public)"
             )
         }
     }
@@ -238,15 +309,29 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
         let sequence: Int
     }
 
-    private struct Remainder {
-        let folder: MTPItemID
-        let resumeAt: Int
-    }
-
     private struct ChunkResult {
         let items: [MTPItem]
-        /// Set only when the container was reported short.
-        let remainder: Remainder?
+        /// The folder these came from. Absent for the roots, which are served
+        /// from memory and can owe nothing.
+        let folder: MTPItemID?
+        /// Where the folder's listing resumes, set only when this pass reported
+        /// the folder short.
+        let resumeAt: Int?
+        /// Set when these items came from a folder read old enough that the
+        /// backend wants it re-read.
+        let isStale: Bool
+
+        init(
+            items: [MTPItem],
+            folder: MTPItemID? = nil,
+            resumeAt: Int? = nil,
+            isStale: Bool = false
+        ) {
+            self.items = items
+            self.folder = folder
+            self.resumeAt = resumeAt
+            self.isStale = isStale
+        }
     }
 
     private static func firstChunk(
@@ -255,17 +340,17 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
         enumeratesDocument: Bool
     ) async throws -> ChunkResult {
         if containerIdentifier == .rootContainer {
-            return ChunkResult(items: try await backend.rootItems(), remainder: nil)
+            return ChunkResult(items: try await backend.rootItems())
         }
 
         if containerIdentifier == .workingSet {
-            return ChunkResult(items: try await backend.workingSetItems(), remainder: nil)
+            return ChunkResult(items: try await backend.workingSetItems())
         }
 
         // File Provider may keep an enumerator on a document as a change
         // subscription. Documents have no immediate children.
         if enumeratesDocument {
-            return ChunkResult(items: [], remainder: nil)
+            return ChunkResult(items: [])
         }
 
         guard let itemID = MTPItemID(fileProviderIdentifier: containerIdentifier.rawValue) else {
@@ -281,11 +366,13 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
             limit: completeFolderLimit
         )
         guard chunk.nextOffset != nil else {
-            return ChunkResult(items: chunk.items, remainder: nil)
+            return ChunkResult(items: chunk.items, folder: itemID, isStale: chunk.isStale)
         }
         return ChunkResult(
             items: Array(chunk.items.prefix(firstChunkSize)),
-            remainder: Remainder(folder: itemID, resumeAt: firstChunkSize)
+            folder: itemID,
+            resumeAt: firstChunkSize,
+            isStale: chunk.isStale
         )
     }
 

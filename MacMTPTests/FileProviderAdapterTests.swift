@@ -270,6 +270,135 @@ final class FileProviderAdapterTests: XCTestCase {
         XCTAssertEqual(backend.childrenPageCallCount, 1)
     }
 
+    // MARK: - Serving a folder that has gone stale
+
+    /// The trade this makes: a folder already read once paints from that read
+    /// rather than waiting on the device, and the re-read arrives afterwards on
+    /// the same channel a fill uses.
+    func testAStaleFolderIsServedAtOnceAndReReadThroughTheWorkingSet() async throws {
+        let backend = LargeFolderBackend(itemCount: 3, servesStale: true)
+        let appeared = backend.container.id.appending("new.txt")
+        let vanished = backend.items[0].id
+        let stocked = LargeFolderBackend(
+            itemCount: 3,
+            servesStale: true,
+            refreshResult: MTPListingChanges(
+                changed: [
+                    MTPItem(
+                        id: appeared,
+                        storageID: backend.container.storageID,
+                        parentID: backend.container.id,
+                        name: "new.txt",
+                        kind: .file,
+                        size: 1
+                    )
+                ],
+                removed: [vanished]
+            )
+        )
+        let remainders = FolderRemainderQueue()
+        let folder = FileProviderEnumerator(
+            containerIdentifier: providerIdentifier(stocked.container.id),
+            backend: stocked,
+            remainders: remainders
+        )
+
+        // Nothing is withheld — the folder fits — so the only thing owed is the
+        // re-read, and the items are all there straight away.
+        let snapshot = await enumerate(folder, description: "stale folder")
+        XCTAssertNil(snapshot.error)
+        XCTAssertEqual(snapshot.items.count, 3)
+        XCTAssertEqual(stocked.refreshCallCount, 0, "the read must not happen on the way in")
+        XCTAssertFalse(remainders.isEmpty, "a stale folder owes the device a re-read")
+
+        let workingSet = FileProviderEnumerator(
+            containerIdentifier: .workingSet,
+            backend: stocked,
+            remainders: remainders
+        )
+        let batch = await enumerateChanges(
+            workingSet,
+            description: "re-read",
+            from: try await syncAnchor(of: workingSet)
+        )
+
+        XCTAssertNil(batch.error)
+        XCTAssertEqual(stocked.refreshCallCount, 1)
+        XCTAssertEqual(batch.items.map(\.itemIdentifier), [providerIdentifier(appeared)])
+        XCTAssertEqual(batch.deleted, [providerIdentifier(vanished)])
+        XCTAssertFalse(batch.moreComing)
+        XCTAssertTrue(remainders.isEmpty, "a folder that has been re-read owes nothing")
+    }
+
+    func testAFolderThatIsStillFreshOwesNoReRead() async throws {
+        let backend = LargeFolderBackend(itemCount: 3)
+        let remainders = FolderRemainderQueue()
+        let folder = FileProviderEnumerator(
+            containerIdentifier: providerIdentifier(backend.container.id),
+            backend: backend,
+            remainders: remainders
+        )
+
+        _ = await enumerate(folder, description: "fresh folder")
+        XCTAssertTrue(remainders.isEmpty)
+        XCTAssertEqual(backend.refreshCallCount, 0)
+    }
+
+    /// A large folder can owe both at once. The items it was reported short by
+    /// come first: they finish what Finder is already showing, where the re-read
+    /// only corrects it.
+    func testAFolderOwedBothIsFilledBeforeItIsReRead() async throws {
+        let itemCount = 1_250
+        let backend = LargeFolderBackend(itemCount: itemCount, servesStale: true)
+        let remainders = FolderRemainderQueue()
+        let folder = FileProviderEnumerator(
+            containerIdentifier: providerIdentifier(backend.container.id),
+            backend: backend,
+            remainders: remainders
+        )
+        let workingSet = FileProviderEnumerator(
+            containerIdentifier: .workingSet,
+            backend: backend,
+            remainders: remainders
+        )
+
+        let first = await enumerate(folder, description: "first chunk of a stale folder")
+        XCTAssertLessThan(first.items.count, itemCount)
+
+        var anchor = try await syncAnchor(of: workingSet)
+        var delivered = first.items.count
+        var refreshedAfter: Int?
+        var rounds = 0
+
+        while true {
+            let before = backend.refreshCallCount
+            let batch = await enumerateChanges(
+                workingSet,
+                description: "batch \(rounds)",
+                from: anchor
+            )
+            XCTAssertNil(batch.error)
+            if backend.refreshCallCount > before, refreshedAfter == nil {
+                refreshedAfter = delivered
+            }
+            delivered += batch.items.count
+            anchor = try XCTUnwrap(batch.anchor)
+            rounds += 1
+            guard batch.moreComing else { break }
+            XCTAssertLessThan(rounds, 100, "the queue did not drain")
+            if rounds >= 100 { break }
+        }
+
+        XCTAssertEqual(delivered, itemCount, "the fill has to cover the folder")
+        XCTAssertEqual(
+            refreshedAfter,
+            itemCount,
+            "the re-read must wait until the folder Finder is showing is complete"
+        )
+        XCTAssertEqual(backend.refreshCallCount, 1, "a re-read is owed once, not per batch")
+        XCTAssertTrue(remainders.isEmpty)
+    }
+
     func testUnreadableSyncAnchorExpires() async {
         let enumerator = FileProviderEnumerator(
             containerIdentifier: .workingSet,
@@ -352,11 +481,23 @@ final class FileProviderAdapterTests: XCTestCase {
 private struct LargeFolderBackend: MTPBackend, Sendable {
     let container: MTPItem
     let items: [MTPItem]
+    /// Whether the page that starts an enumeration says it owes a re-read, and
+    /// what that re-read reports when the working set comes to collect it.
+    let servesStale: Bool
+    let refreshResult: MTPListingChanges
     private let childrenPageCalls = CallCounter()
+    private let refreshCalls = CallCounter()
 
     var childrenPageCallCount: Int { childrenPageCalls.value }
+    var refreshCallCount: Int { refreshCalls.value }
 
-    init(itemCount: Int) {
+    init(
+        itemCount: Int,
+        servesStale: Bool = false,
+        refreshResult: MTPListingChanges = .none
+    ) {
+        self.servesStale = servesStale
+        self.refreshResult = refreshResult
         let storageID: UInt32 = 0x0001_0001
         let containerID = MTPItemID(storageID: storageID).appending("Large")
         container = MTPItem(
@@ -404,8 +545,15 @@ private struct LargeFolderBackend: MTPBackend, Sendable {
         let end = min(items.count, safeOffset + max(1, limit))
         return MTPItemPage(
             items: Array(items[safeOffset..<end]),
-            nextOffset: end < items.count ? end : nil
+            nextOffset: end < items.count ? end : nil,
+            isStale: servesStale && offset == 0
         )
+    }
+
+    func refreshListing(of itemID: MTPItemID) async throws -> MTPListingChanges {
+        refreshCalls.increment()
+        guard itemID == container.id else { throw MTPBackendError.itemNotFound(itemID) }
+        return refreshResult
     }
 
     func item(for id: MTPItemID) async throws -> MTPItem {
@@ -435,6 +583,7 @@ private final class CallCounter: @unchecked Sendable {
 
 private struct ChangeSnapshot {
     let items: [any NSFileProviderItem]
+    let deleted: [NSFileProviderItemIdentifier]
     let finishCount: Int
     let anchor: NSFileProviderSyncAnchor?
     let moreComing: Bool
@@ -447,6 +596,7 @@ private final class ChangeObserverSpy: NSObject, NSFileProviderChangeObserver,
     private let lock = NSLock()
     private let completion: XCTestExpectation
     private var recordedItems: [any NSFileProviderItem] = []
+    private var recordedDeletions: [NSFileProviderItemIdentifier] = []
     private var recordedFinishCount = 0
     private var recordedAnchor: NSFileProviderSyncAnchor?
     private var recordedMoreComing = false
@@ -463,7 +613,11 @@ private final class ChangeObserverSpy: NSObject, NSFileProviderChangeObserver,
         lock.unlock()
     }
 
-    func didDeleteItems(withIdentifiers deletedItemIdentifiers: [NSFileProviderItemIdentifier]) {}
+    func didDeleteItems(withIdentifiers deletedItemIdentifiers: [NSFileProviderItemIdentifier]) {
+        lock.lock()
+        recordedDeletions.append(contentsOf: deletedItemIdentifiers)
+        lock.unlock()
+    }
 
     func finishEnumeratingChanges(
         upTo anchor: NSFileProviderSyncAnchor,
@@ -493,6 +647,7 @@ private final class ChangeObserverSpy: NSObject, NSFileProviderChangeObserver,
         defer { lock.unlock() }
         return ChangeSnapshot(
             items: recordedItems,
+            deleted: recordedDeletions,
             finishCount: recordedFinishCount,
             anchor: recordedAnchor,
             moreComing: recordedMoreComing,

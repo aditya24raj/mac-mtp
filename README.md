@@ -334,7 +334,7 @@ fileproviderctl dump
 
 ## Deliberate Phase 2D limits
 
-The implementation is read-only. There is no upload, create, edit, rename, move, delete, or trash. The change feed exists only to finish delivering a folder that the first enumeration reported short (see below); it never reports deletions, so a file removed on the phone stays visible until Finder re-reads the folder. A sync anchor this build cannot read is reported as expired so Finder re-reads the container instead of being stranded on a listing from an older build.
+The implementation is read-only. There is no upload, create, edit, rename, move, delete, or trash. The change feed finishes delivering a folder that the first enumeration reported short, and delivers the re-read owed by a folder that was served from a listing already out of date (both below). It still has no way to learn about a change on its own: a file added or removed in the camera app surfaces the next time a folder is enumerated past its freshness window, not when it happens. A sync anchor this build cannot read is reported as expired so Finder re-reads the container instead of being stranded on a listing from an older build.
 
 Because identity is the path, renaming or moving a file on the phone reads as a delete plus a create, and two objects with the same name in one folder would collide. Changing the identifier format also invalidates File Provider's stored identifiers: after upgrading from a build that identified items by object handle, already-browsed folders report missing items until the domain is recreated by reconnecting the phone or using **Reset Finder**. Stale identifiers are rejected rather than resolved, so the failure is a visible error rather than the wrong file.
 

@@ -12,14 +12,23 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
     private static let bulkFolderThreshold = 100
     /// The parent handle MTP uses for objects sitting directly in a storage.
     private static let rootParentHandle = UInt32.max
-    /// How long a folder read stays good enough to answer a fresh enumeration.
+    /// How long a folder read stays good enough to answer a fresh enumeration
+    /// without owing the device a re-read.
     ///
     /// Opening one folder makes Finder start several enumerations seconds
     /// apart, and re-reading for each cost about 800 ms per pass on a
     /// 3810-item folder — work that then delayed thumbnails behind it on the
-    /// single USB queue. A short window collapses that burst into one read
-    /// while still picking up photos taken during a long connection.
-    private static let listingFreshnessWindow: TimeInterval = 20
+    /// single USB queue. A window collapses that burst into one read while
+    /// still picking up photos taken during a long connection.
+    ///
+    /// What this no longer decides is whether anyone waits. A folder past the
+    /// window is still served from what was already read, and the re-read is
+    /// owed back through the change feed, so the window now sets how out of
+    /// date a folder may be before USB is spent correcting it rather than how
+    /// often opening one blocks. Twenty seconds made a browsing session re-read
+    /// the same folders over and over for that reason; a minute is the same
+    /// trade priced for what it now buys.
+    private static let listingFreshnessWindow: TimeInterval = 60
 
     private let cache: MTPMetadataCache
     private let listings = MTPDirectoryListingCache()
@@ -78,17 +87,63 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         offset: Int,
         limit: Int
     ) async throws -> MTPItemPage {
-        // Page zero starts a fresh enumeration, so it re-reads the folder;
-        // photos taken while the phone stays connected have to show up.
-        // Continuation pages keep serving that same snapshot.
-        let items = try await listing(of: itemID, refresh: offset == 0).items
+        // A folder that has been read once is served from that read even when
+        // it has gone stale. Blocking a fresh enumeration on the device is the
+        // wait this exists to avoid — photos taken while the phone stays
+        // connected still have to show up, but they can arrive through the
+        // change feed a moment later instead of holding a blank window open
+        // for the length of a folder read.
+        //
+        // Continuation pages keep serving that same snapshot, so only the page
+        // that starts an enumeration can report the debt.
+        let snapshot = try await listing(of: itemID)
+        let items = snapshot.items
         let safeOffset = min(max(0, offset), items.count)
         let end = min(items.count, safeOffset + max(1, limit))
         let nextOffset = end < items.count ? end : nil
         if nextOffset == nil {
             cache.flush()
         }
-        return MTPItemPage(items: Array(items[safeOffset..<end]), nextOffset: nextOffset)
+        return MTPItemPage(
+            items: Array(items[safeOffset..<end]),
+            nextOffset: nextOffset,
+            isStale: offset == 0 && snapshot.age >= Self.listingFreshnessWindow
+        )
+    }
+
+    func refreshListing(of itemID: MTPItemID) async throws -> MTPListingChanges {
+        let previous = listings.listing(for: itemID)
+        // Deferrable because nobody is waiting on it: this corrects a folder
+        // already on screen, and must not delay a folder someone just opened.
+        let fresh = try await listing(of: itemID, refresh: true, lane: .deferrable)
+        guard let previous else { return .none }
+
+        let previousByID = Dictionary(
+            previous.items.map { ($0.id, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        var changed: [MTPItem] = []
+        var freshIDs: Set<MTPItemID> = []
+        for item in fresh.items {
+            freshIDs.insert(item.id)
+            if previousByID[item.id] != item {
+                changed.append(item)
+            }
+        }
+
+        // An item may only be called deleted on the word of a read that
+        // accounted for the whole folder. A read that gave up partway would
+        // otherwise report its own missing tail as gone from the phone.
+        var removed: [MTPItemID] = []
+        if fresh.isComplete {
+            removed = previous.items.map(\.id).filter { !freshIDs.contains($0) }
+        } else if previous.items.contains(where: { !freshIDs.contains($0.id) }) {
+            Self.logger.notice(
+                "Re-read of \(itemID.rawValue, privacy: .public) was incomplete; leaving its missing items in place"
+            )
+        }
+
+        return MTPListingChanges(changed: changed, removed: removed)
     }
 
     func item(for id: MTPItemID) async throws -> MTPItem {
@@ -248,7 +303,8 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
     /// safe.
     private func listing(
         of folderID: MTPItemID,
-        refresh: Bool = false
+        refresh: Bool = false,
+        lane: MTPUSBScheduler.Lane = .interactive
     ) async throws -> MTPDirectoryListing {
         if let cached = listings.listing(for: folderID),
            !refresh || cached.age < Self.listingFreshnessWindow {
@@ -263,14 +319,17 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         let (task, isOwner) = inFlightListings.taskForListing(of: folderID) { [weak self] in
             Task {
                 guard let self else { throw MTPBackendError.itemNotFound(folderID) }
-                return try await self.performListing(of: folderID)
+                return try await self.performListing(of: folderID, lane: lane)
             }
         }
         defer { if isOwner { inFlightListings.finish(folderID) } }
         return try await task.value
     }
 
-    private func performListing(of folderID: MTPItemID) async throws -> MTPDirectoryListing {
+    private func performListing(
+        of folderID: MTPItemID,
+        lane: MTPUSBScheduler.Lane = .interactive
+    ) async throws -> MTPDirectoryListing {
         guard folderID.kind == .storage || storageIDs.contains(folderID.storageID) else {
             throw MTPBackendError.itemNotFound(folderID)
         }
@@ -289,7 +348,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
 
         let listingStart = DispatchTime.now()
         let storageID = folderID.storageID
-        let handles = try await session.perform { device in
+        let handles = try await session.perform(lane: lane) { device in
             try Self.childHandles(
                 storageID: storageID,
                 parentHandle: folderHandle,
@@ -302,17 +361,22 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
 
         var items: [MTPItem]
         var handlesByName: [String: UInt32] = [:]
+        // Whether this read accounted for every handle the folder reported.
+        // Only a complete read may be used to conclude that something is gone.
+        var isComplete: Bool
 
         if let bulk = try await bulkListing(
             folderID: folderID,
             folderHandle: folderHandle,
-            handles: handles
+            handles: handles,
+            lane: lane
         ) {
             items = bulk.items
             handlesByName = bulk.handlesByName
+            isComplete = bulk.isComplete
         } else {
             let perItemStart = DispatchTime.now()
-            let read = try await session.perform { device in
+            let read = try await session.perform(lane: lane) { device in
                 Self.perObjectItems(
                     handles: handles,
                     folderID: folderID,
@@ -324,10 +388,15 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
             )
             items = read.items
             handlesByName = read.handlesByName
+            isComplete = read.isComplete
         }
 
         items.sort(by: MTPItem.precedesInFolderListing)
-        let listing = MTPDirectoryListing(items: items, handlesByName: handlesByName)
+        let listing = MTPDirectoryListing(
+            items: items,
+            handlesByName: handlesByName,
+            isComplete: isComplete
+        )
         listings.store(listing, for: folderID)
         if !items.isEmpty {
             cache.merge(items)
@@ -404,14 +473,20 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         handles: [UInt32],
         folderID: MTPItemID,
         device: UnsafeMutablePointer<LIBMTP_mtpdevice_t>
-    ) -> (items: [MTPItem], handlesByName: [String: UInt32]) {
+    ) -> (items: [MTPItem], handlesByName: [String: UInt32], isComplete: Bool) {
         var items: [MTPItem] = []
         var handlesByName: [String: UInt32] = [:]
         var consecutiveFailures = 0
+        // Any handle whose metadata could not be read leaves an object this
+        // listing cannot describe. Isolated ones are skipped and the read goes
+        // on, but the result is no longer a complete account of the folder, and
+        // concluding from it that something was deleted would be guessing.
+        var readEveryHandle = true
 
         for objectID in handles {
             guard let file = LIBMTP_Get_Filemetadata(device, objectID) else {
                 consecutiveFailures += 1
+                readEveryHandle = false
                 LIBMTP_Clear_Errorstack(device)
                 // Android can briefly return handles for objects that were
                 // deleted or are being rewritten. Skip isolated failures, but
@@ -426,14 +501,15 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
             items.append(item)
             handlesByName[item.name] = objectID
         }
-        return (items, handlesByName)
+        return (items, handlesByName, readEveryHandle)
     }
 
     private func bulkListing(
         folderID: MTPItemID,
         folderHandle: UInt32,
-        handles: [UInt32]
-    ) async throws -> (items: [MTPItem], handlesByName: [String: UInt32])? {
+        handles: [UInt32],
+        lane: MTPUSBScheduler.Lane
+    ) async throws -> (items: [MTPItem], handlesByName: [String: UInt32], isComplete: Bool)? {
         guard bulkMetadata.isEnabled, handles.count >= Self.bulkFolderThreshold else {
             return nil
         }
@@ -442,7 +518,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         // MTP reports objects directly inside a storage with parent object 0,
         // so a storage root is queryable the same way.
         let queryHandle = folderID.kind == .storage ? 0 : folderHandle
-        guard let bulk = try await session.perform({ device in
+        guard let bulk = try await session.perform(lane: lane, { device in
             Self.bulkChildren(from: device, folderID: folderID, parentHandle: queryHandle)
         }) else {
             Self.logger.notice("Device rejected bulk folder metadata; using per-item fallback")
@@ -459,7 +535,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
             return nil
         }
 
-        let isConsistent = try await session.perform { device in
+        let isConsistent = try await session.perform(lane: lane) { device in
             Self.bulkResultsMatchPerObjectMetadata(live, device: device)
         }
         guard isConsistent else {
@@ -482,7 +558,11 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
             items.append(entry.item)
             handlesByName[entry.item.name] = entry.handle
         }
-        return (items, handlesByName)
+        // Accepting a result a few objects short is a separate judgement from
+        // calling it a complete account of the folder: the tolerance above says
+        // this listing is good enough to show, not that everything absent from
+        // it is gone from the phone.
+        return (items, handlesByName, live.count == handles.count)
     }
 
     private struct BulkEntry {
@@ -659,15 +739,41 @@ private struct MTPDirectoryListing: Sendable {
     let items: [MTPItem]
     let handlesByName: [String: UInt32]
     let readAt: Date
+    /// Whether every handle the folder reported was described. A listing that
+    /// is merely good enough to show is not evidence that anything missing from
+    /// it has been deleted.
+    let isComplete: Bool
 
-    init(items: [MTPItem], handlesByName: [String: UInt32], readAt: Date = Date()) {
+    init(
+        items: [MTPItem],
+        handlesByName: [String: UInt32],
+        readAt: Date = Date(),
+        isComplete: Bool = true
+    ) {
         self.items = items
         self.handlesByName = handlesByName
         self.readAt = readAt
+        self.isComplete = isComplete
     }
 
     var age: TimeInterval {
         Date().timeIntervalSince(readAt)
+    }
+
+    /// This listing with one more item in it, keeping the read time so a
+    /// created object does not make a stale listing look fresh.
+    func inserting(_ item: MTPItem, handle: UInt32) -> MTPDirectoryListing {
+        var updated = items.filter { $0.name != item.name }
+        updated.append(item)
+        updated.sort(by: MTPItem.precedesInFolderListing)
+        var handles = handlesByName
+        handles[item.name] = handle
+        return MTPDirectoryListing(
+            items: updated,
+            handlesByName: handles,
+            readAt: readAt,
+            isComplete: isComplete
+        )
     }
 }
 

@@ -1,37 +1,54 @@
 import Foundation
 
-/// Folders whose first enumeration was deliberately reported short, and where
-/// each one's listing resumes.
+/// What each browsed folder still owes Finder: items its first enumeration was
+/// deliberately reported short by, and a re-read for a folder that was served
+/// from a listing already known to be out of date.
 ///
-/// A folder's own enumerator cannot deliver the rest itself: a replicated
-/// provider is only asked for changes through the working set, and that is a
-/// different enumerator instance. This queue is the hand-off between them, so
-/// it belongs to the extension rather than to either enumerator.
+/// A folder's own enumerator cannot deliver either: a replicated provider is
+/// only asked for changes through the working set, and that is a different
+/// enumerator instance. This queue is the hand-off between them, so it belongs
+/// to the extension rather than to either enumerator.
 ///
 /// The state is in-memory only. Losing it on relaunch means a folder that was
 /// mid-fill is filled again from the top the next time Finder opens it, which
 /// is the same work the cold path already does.
 final class FolderRemainderQueue: @unchecked Sendable {
+    private struct Work {
+        /// Where the folder's listing resumes, or `nil` once everything it was
+        /// reported short by has been handed over.
+        var resumeAt: Int?
+        /// Whether the snapshot those items came from was already stale when it
+        /// was served, and so owes the device a re-read.
+        var needsRefresh: Bool
+
+        var isSettled: Bool { resumeAt == nil && !needsRefresh }
+    }
+
     private let lock = NSLock()
     private var lastBatchCompletion: DispatchTime?
-    private var resumeOffsets: [MTPItemID: Int] = [:]
+    private var workByFolder: [MTPItemID: Work] = [:]
     /// Folders are topped up oldest-first so that a second folder opened during
     /// a long fill still starts arriving instead of queueing behind all of it.
     private var order: [MTPItemID] = []
 
     struct Pending {
         let folder: MTPItemID
-        let resumeAt: Int
+        /// Set when the next thing owed is more of the folder's current
+        /// listing. A pending entry with no offset is owed a re-read instead.
+        let resumeAt: Int?
+        let needsRefresh: Bool
     }
 
     var isEmpty: Bool {
         lock.withLock { order.isEmpty }
     }
 
-    /// Records that `folder` was reported with items before `resumeAt` only.
-    /// A folder already queued restarts from the new offset, because a fresh
-    /// enumeration has just replaced what Finder is showing.
-    func arm(_ folder: MTPItemID, resumeAt: Int) {
+    /// Records what `folder` owes after an enumeration of it.
+    ///
+    /// A folder already queued is overwritten rather than merged, because the
+    /// enumeration that calls this has just replaced what Finder is showing and
+    /// is therefore the authority on both halves.
+    func arm(_ folder: MTPItemID, resumeAt: Int?, needsRefresh: Bool = false) {
         lock.withLock {
             // Nothing was owed, so no batch is pending and whatever the last
             // one finished at belongs to a fill that is over. Carrying it made
@@ -40,7 +57,15 @@ final class FolderRemainderQueue: @unchecked Sendable {
             if order.isEmpty {
                 lastBatchCompletion = nil
             }
-            if resumeOffsets.updateValue(resumeAt, forKey: folder) == nil {
+            let work = Work(resumeAt: resumeAt, needsRefresh: needsRefresh)
+            guard !work.isSettled else {
+                // This enumeration owes nothing, which retires anything an
+                // earlier one left behind for the same folder.
+                workByFolder.removeValue(forKey: folder)
+                order.removeAll { $0 == folder }
+                return
+            }
+            if workByFolder.updateValue(work, forKey: folder) == nil {
                 order.append(folder)
             }
         }
@@ -48,31 +73,42 @@ final class FolderRemainderQueue: @unchecked Sendable {
 
     func next() -> Pending? {
         lock.withLock {
-            guard let folder = order.first, let resumeAt = resumeOffsets[folder] else {
+            guard let folder = order.first, let work = workByFolder[folder] else {
                 return nil
             }
-            return Pending(folder: folder, resumeAt: resumeAt)
+            return Pending(
+                folder: folder,
+                resumeAt: work.resumeAt,
+                needsRefresh: work.needsRefresh
+            )
         }
     }
 
-    /// Moves `folder` on to `resumeAt`, or retires it when the listing is
-    /// exhausted. Rotating it to the back of the queue keeps one enormous
-    /// folder from starving another that is also filling.
+    /// Moves `folder` on to `resumeAt` after a batch of its listing was handed
+    /// over, or on to whatever else it owes when the listing is exhausted.
+    /// Rotating it to the back of the queue keeps one enormous folder from
+    /// starving another that is also filling.
     func advance(_ folder: MTPItemID, resumeAt: Int?) {
         lock.withLock {
+            guard var work = workByFolder[folder] else { return }
+            work.resumeAt = resumeAt
+            requeueLocked(folder, work: work)
+        }
+    }
+
+    /// Retires the re-read `folder` owed. Anything it still owes of its current
+    /// listing is dropped with it: those items came from the snapshot the
+    /// re-read has just replaced.
+    func finishRefresh(_ folder: MTPItemID) {
+        lock.withLock {
+            workByFolder.removeValue(forKey: folder)
             order.removeAll { $0 == folder }
-            guard let resumeAt else {
-                resumeOffsets.removeValue(forKey: folder)
-                return
-            }
-            resumeOffsets[folder] = resumeAt
-            order.append(folder)
         }
     }
 
     func removeAll() {
         lock.withLock {
-            resumeOffsets.removeAll()
+            workByFolder.removeAll()
             order.removeAll()
             lastBatchCompletion = nil
         }
@@ -94,5 +130,15 @@ final class FolderRemainderQueue: @unchecked Sendable {
 
     func recordBatchCompletion() {
         lock.withLock { lastBatchCompletion = .now() }
+    }
+
+    private func requeueLocked(_ folder: MTPItemID, work: Work) {
+        order.removeAll { $0 == folder }
+        guard !work.isSettled else {
+            workByFolder.removeValue(forKey: folder)
+            return
+        }
+        workByFolder[folder] = work
+        order.append(folder)
     }
 }
