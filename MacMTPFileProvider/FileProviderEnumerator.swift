@@ -6,81 +6,13 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
     /// by an older build expire instead of being misread.
     private static let anchorVersion = 6
     /// How many items a folder's first enumeration reports before it claims to
-    /// have finished, for a folder too large to report whole. See
-    /// `completeFolderLimit` for the smaller ones, which never reach this.
-    ///
-    /// fileproviderd commits the pass as a unit and Finder draws nothing until
-    /// it has, so this number, not the folder's size, is what the window waits
-    /// on. It is charged at the expensive rate: an item recorded by an
-    /// enumeration goes through materialization at user-initiated priority,
-    /// timed at 9 to 15 ms each on a storage root and at roughly 50 ms each on
-    /// a camera folder that was filling while it was measured, against roughly
-    /// 3 ms for the same item arriving later as a change. A hundred of them
-    /// kept that camera folder blank for five seconds after its contents had
-    /// already been read.
-    ///
-    /// Deliberately equal to `completeFolderLimit`, which makes this a decision
-    /// about the wait rather than about the cost. Every folder that fits arrives
-    /// whole at thirty, so thirty items is the wait a person learns from using
-    /// this; opening a large folder on five would beat that and then charge them
-    /// a second wait they did not expect. One length of wait everywhere, and a
-    /// large folder's first step holds about what a whole small folder does.
-    ///
-    /// What that buys is paid for in blank window, between a third of a second
-    /// and a second and a half depending on which of those two rates applies to
-    /// a folder about to start filling. Five was nearly free by comparison, and
-    /// is what to return to if a large folder now reads as slow to open.
-    private static let firstChunkSize = 30
-    /// The largest folder still reported complete by its first enumeration.
-    ///
-    /// Withholding items is only worth what it saves, and below this size it
-    /// saves nothing. MTP takes no offset or limit, so the whole folder has
-    /// already been read off the device by the time the first chunk is sliced
-    /// out of it. What withholding costs is that the folder then arrives as two
-    /// commits instead of one, and Finder paints those on its own schedule: a
-    /// 26-entry storage root opened cold showed one folder and then sat for two
-    /// to three seconds before the rest appeared.
-    ///
-    /// The delay is not the change feed's round trip, which was measured on
-    /// that same open at 55 ms — five items handed over 94 ms into the
-    /// enumeration, the other twenty-one at 150 ms, every one of them persisted
-    /// by fileproviderd within 400 ms. Nothing after that is the provider's.
-    /// Only the number of commits is, and a folder this size needs one.
-    ///
-    /// What the first pass costs is a per-item persist job at userInitiated
-    /// priority, timed on that open at 9 to 15 ms each, which matches the
-    /// fixture rig's 8.8 ms and not the roughly 50 ms read off a camera folder
-    /// mid-fill — a folder small enough to qualify starts no fill, so nothing
-    /// competes with its pass. Thirty items is therefore a third of a second of
-    /// blank window at worst, and it covers the storage roots this is for,
-    /// measured at 22 and 26 entries.
-    private static let completeFolderLimit = 30
+    /// have finished, for a folder too large to report whole.
+    private static let firstChunkSize = 25
+    /// The largest folder still reported complete by its first enumeration,
+    /// never touching the change feed.
+    private static let completeFolderLimit = 100
     /// How many items each working-set change batch carries.
-    ///
-    /// Finder coalesces its redraws, so this is not the granularity anyone
-    /// sees. Batches of 1, 2, 3, 4, 5, 5 delivered inside about 300 ms arrived
-    /// on screen as a single jump of twenty, six round trips for one repaint,
-    /// while batches a second apart each drew separately. The window sits
-    /// somewhere between, and a batch smaller than it buys nothing at all.
-    ///
-    /// Efficiency alone would therefore make this as large as it can be while
-    /// still landing above that window, which measured at a hundred: against a
-    /// Pixel 6a's camera folder a batch comes back in about 50 ms plus 4 ms an
-    /// item, putting a hundred at roughly 450 ms and thirty at about 170 ms.
-    ///
-    /// Thirty is below the window on purpose, and it is the same thirty as the
-    /// two constants above. A fill that steps by the amount the first pass
-    /// already delivered asks a person to wait the length they have learned,
-    /// once, however large the folder is; stepping to a hundred afterwards is a
-    /// longer wait arriving exactly when they expect the shorter one. The cost
-    /// is round trips that buy no extra repaint — a 1918-item folder becomes
-    /// about 64 batches where 19 carried it before — for a fill whose total
-    /// work is a few milliseconds a batch.
-    ///
-    /// Raise it back toward a hundred if a fill now takes visibly longer to
-    /// finish, since the repaints were already being coalesced and the extra
-    /// round trips are the only thing that changed.
-    private static let changeBatchSize = 30
+    private static let changeBatchSize = 100
 
     private let containerIdentifier: NSFileProviderItemIdentifier
     private let backend: any MTPBackend
