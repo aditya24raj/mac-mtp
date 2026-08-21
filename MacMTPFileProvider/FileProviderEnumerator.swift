@@ -7,9 +7,27 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
     private static let anchorVersion = 6
     /// How many items a folder's first enumeration reports before it claims to
     /// have finished, for a folder too large to report whole.
-    private static let firstChunkSize = 25
+    ///
+    /// This is bought entirely in blank window: an item in the first pass is
+    /// charged at materialization priority, roughly 50 ms each mid-fill against
+    /// roughly 3 ms for the same item arriving later as a change. Twenty-five
+    /// was a second of blank window, chosen so that a large folder's first step
+    /// held about what a whole small folder does and a person therefore learned
+    /// one length of wait. That trade was made before anyone complained about
+    /// the wait, and it lost when they did. Five is a quarter of a second.
+    ///
+    /// Twenty-five is what to return to if opening a large folder now reads as
+    /// a flash of a few rows followed by a second wait, rather than as fast.
+    private static let firstChunkSize = 5
     /// The largest folder still reported complete by its first enumeration,
     /// never touching the change feed.
+    ///
+    /// Deliberately not lowered alongside the first chunk. Splitting a folder
+    /// this size is a measured regression rather than a smaller wait: a
+    /// 26-entry storage root reported short showed its first rows and then sat
+    /// for two to three seconds, and that gap is Finder redrawing for the
+    /// second commit rather than anything the provider spent. A folder that
+    /// fits arrives whole in one commit and never pays it.
     private static let completeFolderLimit = 100
     /// How many items each working-set change batch carries.
     private static let changeBatchSize = 100
