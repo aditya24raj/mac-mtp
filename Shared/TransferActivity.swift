@@ -11,6 +11,14 @@ import notify
 /// accurate the whole time; it simply has nowhere to be seen. This record is
 /// what carries it out of the extension process to something that can show it.
 struct MTPTransferSnapshot: Codable, Sendable, Identifiable, Equatable {
+    /// Which way the bytes are moving. Both directions have the same problem —
+    /// Finder shows no progress for either — but they are not the same event to
+    /// a person watching, and the panel has to say which one it is.
+    enum Direction: String, Codable, Sendable {
+        case download
+        case upload
+    }
+
     enum State: String, Codable, Sendable {
         case active
         case completed
@@ -20,6 +28,7 @@ struct MTPTransferSnapshot: Codable, Sendable, Identifiable, Equatable {
 
     let id: String
     var itemName: String
+    let direction: Direction
     /// Zero while the size is unknown, which distinguishes a transfer that has
     /// not reported its first byte from an empty file.
     var totalBytes: UInt64
@@ -32,6 +41,7 @@ struct MTPTransferSnapshot: Codable, Sendable, Identifiable, Equatable {
     init(
         id: String,
         itemName: String,
+        direction: Direction = .download,
         totalBytes: UInt64 = 0,
         transferredBytes: UInt64 = 0,
         startedAt: Date,
@@ -41,12 +51,30 @@ struct MTPTransferSnapshot: Codable, Sendable, Identifiable, Equatable {
     ) {
         self.id = id
         self.itemName = itemName
+        self.direction = direction
         self.totalBytes = totalBytes
         self.transferredBytes = transferredBytes
         self.startedAt = startedAt
         self.updatedAt = updatedAt ?? startedAt
         self.state = state
         self.failureDetail = failureDetail
+    }
+
+    /// Decoded by hand for one reason: `direction` is newer than the report
+    /// format, and a reader that meets a file written by an older extension
+    /// still mid-transfer must not throw the whole report away over a missing
+    /// key. Everything a download used to be is still a download.
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        itemName = try container.decode(String.self, forKey: .itemName)
+        direction = try container.decodeIfPresent(Direction.self, forKey: .direction) ?? .download
+        totalBytes = try container.decode(UInt64.self, forKey: .totalBytes)
+        transferredBytes = try container.decode(UInt64.self, forKey: .transferredBytes)
+        startedAt = try container.decode(Date.self, forKey: .startedAt)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        state = try container.decode(State.self, forKey: .state)
+        failureDetail = try container.decodeIfPresent(String.self, forKey: .failureDetail)
     }
 
     var isActive: Bool {
@@ -178,6 +206,21 @@ struct MTPTransferActivity: Sendable, Equatable {
 
     var isTransferring: Bool {
         !active.isEmpty
+    }
+
+    /// The one active transfer worth drawing.
+    ///
+    /// A copy of several files is not several transfers in flight. Finder asks
+    /// the extension for each file separately and asks for several at once, but
+    /// the USB path serializes them: one object is moving and the rest are
+    /// sitting on the queue at zero bytes, waiting. Drawing a row each showed
+    /// files that had not started, and the count swung up and down as the queue
+    /// drained and refilled, taking the window's height with it.
+    ///
+    /// So the panel shows the one that is actually moving. Before the first
+    /// byte of a copy nothing has moved yet, and the oldest is the one about to.
+    var primary: Entry? {
+        active.first { $0.snapshot.transferredBytes > 0 } ?? active.first
     }
 
     /// Downloads that failed, and only those. A cancelled transfer is somebody

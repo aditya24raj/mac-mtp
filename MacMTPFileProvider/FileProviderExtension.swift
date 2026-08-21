@@ -11,8 +11,8 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
     /// Shared by every enumerator in the domain: folders record what they
     /// withheld, and the working set is what delivers it.
     private let remainders = FolderRemainderQueue()
-    /// Carries download progress to the containing app's Transfers panel,
-    /// because Finder's copy sheet shows none. Absent only when the App Group
+    /// Carries transfer progress in both directions to the containing app's
+    /// Transfers panel, because Finder's copy sheet shows none. Absent only when the App Group
     /// is unavailable, which no transfer depends on.
     private let transferReporter: TransferReporter?
 
@@ -182,16 +182,11 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
             totalBytes: cachedItem?.size ?? 0
         )
 
-        let reportedProgress = UncheckedSendable(value: progress)
-        let transfer = MTPTransferProgress { sent, total in
-            if let transferID {
-                reporter?.update(transferID, transferredBytes: sent, totalBytes: total)
-            }
-            let progress = reportedProgress.value
-            guard total > 0 else { return }
-            progress.totalUnitCount = Int64(total)
-            progress.completedUnitCount = Int64(min(sent, total))
-        }
+        let transfer = Self.makeTransferProgress(
+            reporting: progress,
+            to: reporter,
+            as: transferID
+        )
 
         let task = Task {
             var destination: URL?
@@ -240,12 +235,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
                     try? FileManager.default.removeItem(at: destination)
                 }
                 if let transferID {
-                    let isCancelled = error is CancellationError || transfer.isCancelled
-                    reporter?.finish(
-                        transferID,
-                        state: isCancelled ? .cancelled : .failed,
-                        detail: isCancelled ? nil : error.localizedDescription
-                    )
+                    Self.report(error, for: transferID, to: reporter, transfer: transfer)
                 }
                 ProviderLog.fetch.error(
                     "Content fetch failed for \(itemIdentifier.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)"
@@ -373,6 +363,39 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
             token.cancel()
         }
         return progress
+    }
+
+    /// Wires one transfer's byte counts into both places they are watched: the
+    /// `Progress` the system polls, and the panel in the containing app.
+    private static func makeTransferProgress(
+        reporting progress: Progress,
+        to reporter: TransferReporter?,
+        as transferID: String?
+    ) -> MTPTransferProgress {
+        let reportedProgress = UncheckedSendable(value: progress)
+        return MTPTransferProgress { sent, total in
+            if let transferID {
+                reporter?.update(transferID, transferredBytes: sent, totalBytes: total)
+            }
+            let progress = reportedProgress.value
+            guard total > 0 else { return }
+            progress.totalUnitCount = Int64(total)
+            progress.completedUnitCount = Int64(min(sent, total))
+        }
+    }
+
+    private static func report(
+        _ error: any Error,
+        for transferID: String,
+        to reporter: TransferReporter?,
+        transfer: MTPTransferProgress
+    ) {
+        let isCancelled = error is CancellationError || transfer.isCancelled
+        reporter?.finish(
+            transferID,
+            state: isCancelled ? .cancelled : .failed,
+            detail: isCancelled ? nil : error.localizedDescription
+        )
     }
 
     /// Without this, macOS renders a folder of photos by materializing every

@@ -164,7 +164,7 @@ struct ContentView: View {
     private var transferProgressSection: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Finder's copy sheet reads “Preparing to copy” for the whole download and never fills a bar. The Transfers window shows the real byte counts: it opens on its own when a copy starts and closes once it finishes.")
+                Text("Finder's copy sheet reads “Preparing to copy” for the whole download and never fills a bar. Copying onto a phone is worse: Finder finishes and closes its sheet before the file has started moving over USB. The Transfers window shows the real byte counts in both directions: it opens on its own when a copy starts and closes once it finishes.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

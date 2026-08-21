@@ -1,9 +1,14 @@
 import Foundation
 
-/// Publishes this domain's in-flight downloads to the shared App Group so the
+/// Publishes this domain's in-flight transfers to the shared App Group so the
 /// containing app's Transfers panel can show what Finder's copy sheet cannot.
 ///
-/// The write path runs on the libmtp progress callback, which fires around 1700
+/// Uploads have the same problem as downloads and are reported the same way.
+/// Finder is if anything blinder in that direction: it finishes writing the
+/// file into the domain in a moment and considers the copy done, while the
+/// object has not started moving over USB yet.
+///
+/// This runs on the libmtp progress callback, which fires around 1700
 /// times a second inside the blocking C transfer call. Two rules follow from
 /// that: reports are throttled to a rate a person can read, and the file write
 /// itself is handed to a private queue so nothing on the USB path ever waits on
@@ -46,17 +51,23 @@ final class TransferReporter: @unchecked Sendable {
         )
     }
 
-    /// Records a download that is starting and returns the identifier its later
+    /// Records a transfer that is starting and returns the identifier its later
     /// updates carry. Written immediately: the gap before the first byte is the
     /// part of a transfer that most needs something on screen.
     @discardableResult
-    func begin(itemName: String, totalBytes: UInt64, id: String = UUID().uuidString) -> String {
+    func begin(
+        itemName: String,
+        direction: MTPTransferSnapshot.Direction = .download,
+        totalBytes: UInt64,
+        id: String = UUID().uuidString
+    ) -> String {
         let timestamp = now()
         lock.withLock {
             report.transfers.append(
                 MTPTransferSnapshot(
                     id: id,
                     itemName: itemName,
+                    direction: direction,
                     totalBytes: totalBytes,
                     startedAt: timestamp
                 )
@@ -114,7 +125,7 @@ final class TransferReporter: @unchecked Sendable {
         stopHeartbeatWhenIdle()
     }
 
-    /// The extension is going away, and every download in flight dies with it.
+    /// The extension is going away, and every transfer in flight dies with it.
     /// Recording that is better than leaving a reader to age the transfer out,
     /// which it can only do after a timeout of visibly stuck progress.
     func invalidate() {
