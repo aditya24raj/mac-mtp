@@ -20,6 +20,14 @@ final class TransferActivityMonitor: ObservableObject {
     static let activeInterval: TimeInterval = 0.25
 
     @Published private(set) var activity = MTPTransferActivity()
+    /// What the panel draws: at most one row — the transfer actually moving
+    /// bytes — held still across the gaps between the files of one copy.
+    /// Separate from `activity`, which stays a faithful reading of the reports.
+    @Published private(set) var rows: [MTPTransferActivity.Entry] = []
+    /// Whether that row is one file out of several. The panel says so in its
+    /// title, which is the only place a copy of a folder is distinguishable
+    /// from a copy of one file now that both draw a single row.
+    @Published private(set) var isMultiFileRun = false
     /// Failures that have not been seen yet. Separate from `activity` because a
     /// failure lingers in the reports for minutes, and a panel that reopened
     /// for one every time a later copy started would be worse than useless.
@@ -29,6 +37,7 @@ final class TransferActivityMonitor: ObservableObject {
     private let log = Logger(subsystem: "dev.macmtp.prototype", category: "transfers")
     private let readQueue = DispatchQueue(label: "mac-mtp.transfer-monitor", qos: .utility)
     private var estimator = MTPTransferRateEstimator()
+    private var hold = TransferRowHold()
     private var observation: MTPTransferActivityObservation?
     private var timer: Timer?
     private var isReading = false
@@ -96,13 +105,22 @@ final class TransferActivityMonitor: ObservableObject {
 
     private func apply(_ reports: [MTPTransferReport]) {
         isReading = false
-        let wasTransferring = activity.isTransferring
-        let activity = MTPTransferActivity(reports: reports, now: Date())
+        let wasShowingRows = !rows.isEmpty
+        let now = Date()
+        let activity = MTPTransferActivity(reports: reports, now: now)
         estimator.update(with: activity)
         // The idle poll reads the same unchanged reports every two seconds.
         // Publishing them anyway would redraw the status item forever.
         if activity != self.activity {
             self.activity = activity
+        }
+        if hold.update(with: activity, now: now) {
+            if rows != hold.rows {
+                rows = hold.rows
+            }
+            if isMultiFileRun != hold.isMultiFile {
+                isMultiFileRun = hold.isMultiFile
+            }
         }
 
         // Forget acknowledgements for failures the reports have aged out, so
@@ -114,10 +132,13 @@ final class TransferActivityMonitor: ObservableObject {
             unseenFailures = unseen
         }
 
-        if activity.isTransferring != wasTransferring {
-            scheduleTimer(
-                interval: activity.isTransferring ? Self.activeInterval : Self.idleInterval
-            )
+        // Keyed on the rows rather than on `isTransferring`, for two reasons.
+        // The fast timer is what expires a held row, and it also stops the
+        // interval from being torn down and rebuilt once per file across a run
+        // of small ones.
+        let isShowingRows = !rows.isEmpty
+        if isShowingRows != wasShowingRows {
+            scheduleTimer(interval: isShowingRows ? Self.activeInterval : Self.idleInterval)
         }
     }
 

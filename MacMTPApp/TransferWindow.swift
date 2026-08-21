@@ -13,11 +13,18 @@ import UniformTypeIdentifiers
 /// only once it is open — cannot drive.
 @MainActor
 final class TransferWindowController: NSObject, ObservableObject, NSWindowDelegate {
+    /// How long a smaller layout has to hold before the window follows it
+    /// down. The same interval the panel waits before closing, and for the
+    /// same reason: it is long enough to ride over the gaps in a run of small
+    /// files, short enough to read as immediate.
+    private static let shrinkDelay: TimeInterval = TransferWindowAutomation.closeDelay
+
     private var monitor: TransferActivityMonitor?
     private var window: NSWindow?
     private var automation = TransferWindowAutomation()
     private var cancellables: Set<AnyCancellable> = []
     private var pendingClose: DispatchWorkItem?
+    private var pendingShrink: DispatchWorkItem?
     private var isTransferring = false
     private var hosting: NSHostingController<TransferWindowContent>?
     /// Tracked rather than read off the window at the moment it closes: by
@@ -32,9 +39,13 @@ final class TransferWindowController: NSObject, ObservableObject, NSWindowDelega
 
         // Keyed on the names, not just how many there are: one file finishing
         // as another starts keeps the count at one while the height changes,
-        // because the new name may wrap where the old one did not.
-        monitor.$activity
-            .map { $0.active.map(\.snapshot.itemName).joined(separator: "\u{0}") }
+        // because the new name may wrap where the old one did not. Paired with
+        // the run's plurality, which decides whether the name block is held
+        // open at two lines and so changes the height on its own.
+        monitor.$rows
+            .map { $0.map(\.snapshot.itemName).joined(separator: "\u{0}") }
+            .combineLatest(monitor.$isMultiFileRun)
+            .map { "\($1)\u{0}\($0)" }
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -100,7 +111,7 @@ final class TransferWindowController: NSObject, ObservableObject, NSWindowDelega
         guard let monitor else { return }
         let window = window ?? makeWindow(for: monitor)
         self.window = window
-        applyContentHeight()
+        applyContentHeight(allowingShrink: true)
         // Ordered in on the next turn of the run loop. Building a hosting view
         // and activating the app from inside the publisher that reported the
         // transfer makes SwiftUI log an AttributeGraph cycle.
@@ -172,12 +183,13 @@ final class TransferWindowController: NSObject, ObservableObject, NSWindowDelega
     /// hosting controller is the same re-entrant query that `.preferredContentSize`
     /// performs internally, and it aborts the process the same way. The numbers
     /// are safe to hardcode only because the rows are pinned to them.
-    private func applyContentHeight() {
+    private func applyContentHeight(allowingShrink: Bool = false) {
         guard let window, let monitor else { return }
 
         let height = TransferWindowContent.contentHeight(
-            for: monitor.activity.active,
-            failures: monitor.unseenFailures
+            for: monitor.rows,
+            failures: monitor.unseenFailures,
+            minimumNameLines: monitor.isMultiFileRun ? 2 : 1
         )
         let size = window.frameRect(
             forContentRect: NSRect(
@@ -185,7 +197,22 @@ final class TransferWindowController: NSObject, ObservableObject, NSWindowDelega
                 size: NSSize(width: TransferWindowContent.defaultWidth, height: height)
             )
         ).size
-        guard abs(size.height - window.frame.height) > 0.5 else { return }
+        guard abs(size.height - window.frame.height) > 0.5 else {
+            cancelPendingShrink()
+            return
+        }
+
+        // Growing happens at once — a row with nowhere to be drawn is worse
+        // than a window a little too tall — but shrinking waits. Copying
+        // several files at a time takes rows away and gives them back faster
+        // than anyone can read them, and a window that followed each one
+        // jumped on the screen the whole time. The delayed pass recomputes,
+        // so a shrink only lands once the smaller size has held.
+        guard allowingShrink || size.height > window.frame.height else {
+            scheduleShrink()
+            return
+        }
+        cancelPendingShrink()
 
         // Anchored by its top edge: a window's origin is its bottom-left, so
         // growing one without this walks the title bar up the screen.
@@ -193,6 +220,22 @@ final class TransferWindowController: NSObject, ObservableObject, NSWindowDelega
         frame.origin.y = frame.maxY - size.height
         frame.size = size
         window.setFrame(frame, display: true)
+    }
+
+    private func scheduleShrink() {
+        guard pendingShrink == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            pendingShrink = nil
+            applyContentHeight(allowingShrink: true)
+        }
+        pendingShrink = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.shrinkDelay, execute: work)
+    }
+
+    private func cancelPendingShrink() {
+        pendingShrink?.cancel()
+        pendingShrink = nil
     }
 
     private func scheduleClose() {
@@ -289,16 +332,25 @@ struct TransferWindowContent: View {
     /// will actually occupy, which depends on whether its name took one line or
     /// two. Sizing to the tallest case instead is what left an empty band under
     /// the last row whenever a name fitted on one line.
+    ///
+    /// `minimumNameLines` is what keeps a copy of several files from moving the
+    /// window at all: the row is one file at a time, and the next file's name
+    /// may wrap where this one's did not, which is a 14-point jump per file.
+    /// Reserving both lines for the length of the run costs a band of empty
+    /// space under a short name and buys a window that does not move.
     @MainActor
     static func contentHeight(
         for entries: [MTPTransferActivity.Entry],
-        failures: [MTPTransferActivity.Entry]
+        failures: [MTPTransferActivity.Entry],
+        minimumNameLines: Int = 1
     ) -> CGFloat {
         guard !entries.isEmpty || !failures.isEmpty else {
             return topInset + PanelTransferRow.height(nameLines: 1) + bottomInset
         }
         let rows = entries.reduce(CGFloat.zero) { total, entry in
-            total + PanelTransferRow.height(nameLines: nameLineCount(for: entry))
+            total + PanelTransferRow.height(
+                nameLines: max(minimumNameLines, nameLineCount(for: entry))
+            )
         }
         let failed = failures.reduce(CGFloat.zero) { total, entry in
             total + PanelFailureRow.height(nameLines: nameLineCount(for: entry))
@@ -324,11 +376,18 @@ struct TransferWindowContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Self.rowSpacing) {
-            ForEach(monitor.activity.active) { entry in
+            // Keyed by position rather than by transfer. In a run of small
+            // files the top row is replaced several times a second, and giving
+            // each file its own identity has SwiftUI tear the row down and
+            // build a new one every time instead of redrawing the one already
+            // there — which is the flicker itself, not just its cause.
+            ForEach(Array(monitor.rows.enumerated()), id: \.offset) { _, entry in
                 PanelTransferRow(
                     entry: entry,
                     bytesPerSecond: monitor.bytesPerSecond(for: entry),
-                    timeRemaining: monitor.timeRemaining(for: entry)
+                    timeRemaining: monitor.timeRemaining(for: entry),
+                    isMultiFile: monitor.isMultiFileRun,
+                    minimumNameLines: monitor.isMultiFileRun ? 2 : 1
                 )
             }
 
@@ -336,7 +395,7 @@ struct TransferWindowContent: View {
                 PanelFailureRow(entry: entry)
             }
 
-            if !monitor.activity.isTransferring, monitor.unseenFailures.isEmpty {
+            if monitor.rows.isEmpty, monitor.unseenFailures.isEmpty {
                 Text("No transfers in progress")
                     .font(.system(size: PanelTransferRow.bodyFontSize))
                     .foregroundStyle(.secondary)
@@ -383,6 +442,11 @@ struct PanelTransferRow: View {
     let entry: MTPTransferActivity.Entry
     let bytesPerSecond: Double?
     let timeRemaining: TimeInterval?
+    /// Whether this row is standing in for a copy of several files.
+    var isMultiFile: Bool = false
+    /// The number of lines the name block occupies whatever this file's name
+    /// needs, so the row's height does not change as the run moves on.
+    var minimumNameLines: Int = 1
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -394,7 +458,7 @@ struct PanelTransferRow: View {
             Image(nsImage: TransferFormat.icon(forFileNamed: entry.snapshot.itemName))
                 .resizable()
                 .frame(width: Self.iconSize, height: Self.iconSize)
-                .frame(height: Self.height(nameLines: nameLines.count))
+                .frame(height: Self.height(nameLines: displayedNameLines))
 
             VStack(alignment: .leading, spacing: Self.spacing) {
                 // "Downloading", not "Copying", and deliberately not Finder's
@@ -413,7 +477,14 @@ struct PanelTransferRow: View {
                 // unknown here: the extension is asked for an object's contents
                 // and Finder picks where the copy lands without telling it. So
                 // this names the source, which is the half we do know.
-                Text("Downloading from “\(entry.deviceName)”")
+                //
+                // An upload has the mirror-image problem and gets the mirror
+                // wording. Finder is blinder in that direction, not clearer: it
+                // writes the file into the domain in a moment, calls the copy
+                // done, and closes its sheet — while the object has not started
+                // moving over USB. For a large file this row is the only thing
+                // on screen saying the phone has not got it yet.
+                Text(entry.progressTitle(multipleFiles: isMultiFile))
                     .font(.system(size: Self.titleFontSize, weight: .semibold))
                     .frame(height: Self.lineHeight, alignment: .leading)
                     .lineLimit(1)
@@ -448,7 +519,11 @@ struct PanelTransferRow: View {
                     .frame(height: Self.lineHeight, alignment: .leading)
             }
         }
-        .frame(height: Self.height(nameLines: nameLines.count), alignment: .top)
+        .frame(height: Self.height(nameLines: displayedNameLines), alignment: .top)
+    }
+
+    private var displayedNameLines: Int {
+        max(minimumNameLines, nameLines.count)
     }
 
     /// At most two lines, so a long name reads in full without the row's height
@@ -481,7 +556,7 @@ struct PanelTransferRow: View {
     }
 }
 
-/// A download that failed, kept on screen until the panel is closed.
+/// A transfer that failed, kept on screen until the panel is closed.
 ///
 /// Without this the panel is the only place a failure could be reported and it
 /// says nothing: the transfer leaves the active list, the panel closes on its
@@ -508,7 +583,7 @@ struct PanelFailureRow: View {
                 .frame(height: Self.height(nameLines: nameLines.count))
 
             VStack(alignment: .leading, spacing: PanelTransferRow.spacing) {
-                Text("Couldn’t download from “\(entry.deviceName)”")
+                Text(entry.failureTitle)
                     .font(.system(size: PanelTransferRow.titleFontSize, weight: .semibold))
                     .frame(height: PanelTransferRow.lineHeight, alignment: .leading)
                     .lineLimit(1)
@@ -526,7 +601,7 @@ struct PanelFailureRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                Text(entry.snapshot.failureDetail ?? "The download did not finish.")
+                Text(entry.snapshot.failureDetail ?? entry.failureFallbackDetail)
                     .font(.system(size: PanelTransferRow.bodyFontSize))
                     .foregroundStyle(.red)
                     .lineLimit(1)
@@ -665,5 +740,40 @@ struct TransferProgressBar: View {
         .accessibilityValue(
             fraction.map { "\(Int($0 * 100)) percent" } ?? "Starting"
         )
+    }
+}
+
+extension MTPTransferActivity.Entry {
+    /// The bold line naming what is happening, in whichever direction it is
+    /// happening. The device is the end of the transfer that is known: which
+    /// local file Finder is reading from, or writing to, is never passed to the
+    /// extension.
+    /// Named "several files" rather than counted. A count is the obvious thing
+    /// to want here and cannot be had honestly: Finder never tells the
+    /// extension how many files a copy contains, so a denominator could only be
+    /// what has been seen so far — it would climb as the copy went on, and "1
+    /// of 2" turning into "4 of 6" reads as a bug rather than as progress.
+    func progressTitle(multipleFiles: Bool) -> String {
+        switch (snapshot.direction, multipleFiles) {
+        case (.download, false): "Downloading from “\(deviceName)”"
+        case (.download, true): "Downloading several files from “\(deviceName)”"
+        case (.upload, false): "Uploading to “\(deviceName)”"
+        case (.upload, true): "Uploading several files to “\(deviceName)”"
+        }
+    }
+
+    var failureTitle: String {
+        switch snapshot.direction {
+        case .download: "Couldn’t download from “\(deviceName)”"
+        case .upload: "Couldn’t upload to “\(deviceName)”"
+        }
+    }
+
+    /// Used only when the phone gave no reason of its own.
+    var failureFallbackDetail: String {
+        switch snapshot.direction {
+        case .download: "The download did not finish."
+        case .upload: "The upload did not finish."
+        }
     }
 }
