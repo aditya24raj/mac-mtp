@@ -156,6 +156,55 @@ final class MTPMetadataCache: @unchecked Sendable {
         persistenceQueue.sync {}
     }
 
+    /// Forgets an item and everything below it, then rewrites the snapshot.
+    ///
+    /// Written through immediately rather than debounced: this is called after
+    /// a delete or a move, and a snapshot that still describes the old shape is
+    /// what a restarted extension would answer `enumerator(for:)` from.
+    func removeSubtree(at id: MTPItemID) {
+        lock.withLock {
+            // The keys are collected before anything is removed: this walks the
+            // whole snapshot, and mutating the dictionary under its own key
+            // sequence is not defined.
+            let affected = itemsByID.keys.filter { $0 == id || $0.isDescendant(of: id) }
+            for key in affected where !rootIDs.contains(key) {
+                itemsByID.removeValue(forKey: key)
+                useOrderByID.removeValue(forKey: key)
+            }
+            persistenceGeneration += 1
+        }
+        flush()
+    }
+
+    /// Moves an item and its descendants to a new path, keeping the metadata
+    /// already learned about them.
+    func moveSubtree(from oldID: MTPItemID, to newID: MTPItemID) {
+        lock.withLock {
+            let affected = itemsByID.keys.filter { $0 == oldID || $0.isDescendant(of: oldID) }
+            for key in affected {
+                guard let item = itemsByID.removeValue(forKey: key) else { continue }
+                useOrderByID.removeValue(forKey: key)
+                let movedID = key == oldID ? newID : (key.reparented(from: oldID, to: newID) ?? key)
+                let movedParent = key == oldID ? newID.parent : item.parentID.flatMap {
+                    $0 == oldID ? newID : $0.reparented(from: oldID, to: newID)
+                }
+                itemsByID[movedID] = MTPItem(
+                    id: movedID,
+                    storageID: movedID.storageID,
+                    parentID: movedParent,
+                    name: movedID.name ?? item.name,
+                    kind: item.kind,
+                    size: item.size,
+                    modificationDate: item.modificationDate
+                )
+                useCounter += 1
+                useOrderByID[movedID] = useCounter
+            }
+            persistenceGeneration += 1
+        }
+        flush()
+    }
+
     private func evictIfNeededLocked() {
         guard itemsByID.count > maximumItems else { return }
 

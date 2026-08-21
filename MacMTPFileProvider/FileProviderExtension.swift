@@ -1,5 +1,6 @@
 @preconcurrency import FileProvider
 import Foundation
+import UniformTypeIdentifiers
 
 final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
     NSFileProviderThumbnailing, @unchecked Sendable
@@ -268,17 +269,145 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
             (any Error)?
         ) -> Void
     ) -> Progress {
-        ProviderLog.lifecycle.notice("Rejected create request in the read-only prototype")
-        completionHandler(
-            nil,
-            fields,
-            false,
-            FileProviderSupport.cannotSynchronize(
-                itemTemplate.itemIdentifier,
-                description: "Creating items is disabled in the read-only provider."
+        let progress = Progress(totalUnitCount: 1)
+        let name = itemTemplate.filename
+        let parentIdentifier = itemTemplate.parentItemIdentifier
+        let isFolder = itemTemplate.contentType?.conforms(to: .folder) ?? false
+
+        // The domain root holds storages, which are device hardware rather than
+        // objects. Nothing can be created beside them.
+        guard let parentID = MTPItemID(fileProviderIdentifier: parentIdentifier.rawValue) else {
+            completionHandler(
+                nil,
+                [],
+                false,
+                FileProviderSupport.unsupported(
+                    "New items have to be created inside a storage on the device."
+                )
             )
+            progress.completedUnitCount = 1
+            return progress
+        }
+
+        // A file with no bytes to send is either a folder, or the system
+        // re-importing something it already believes exists. Neither is an
+        // upload, and there is nothing to invent for the third case.
+        guard isFolder || url != nil || options.contains(.mayAlreadyExist) else {
+            completionHandler(
+                nil,
+                [],
+                false,
+                FileProviderSupport.unsupported(
+                    "A file needs its contents before it can be created on an MTP device."
+                )
+            )
+            progress.completedUnitCount = 1
+            return progress
+        }
+
+        let backend = self.backend
+        let destination = parentID.appending(name)
+        let completion = UncheckedSendable(value: completionHandler)
+        guard let token = taskRegistry.begin() else {
+            completionHandler(nil, [], false, FileProviderSupport.cancelled)
+            progress.completedUnitCount = 1
+            return progress
+        }
+        let taskRegistry = self.taskRegistry
+
+        // Sized and named before the send starts, for the same reason downloads
+        // are: a phone can take seconds to accept the first byte, and that is
+        // exactly when somebody wants to see that anything is happening.
+        //
+        // Nothing is reported for a folder or for a re-import with no bytes to
+        // send. Neither moves anything over USB, and a row that appears and
+        // completes in the same instant is noise in a panel whose whole job is
+        // to show the part that takes time.
+        let uploadSize = url.flatMap(Self.fileSize(of:)) ?? 0
+        let reporter = (isFolder || url == nil) ? nil : transferReporter
+        let transferID = reporter?.begin(
+            itemName: name,
+            direction: .upload,
+            totalBytes: uploadSize
         )
-        return completedProgress()
+        let transfer = Self.makeTransferProgress(
+            reporting: progress,
+            to: reporter,
+            as: transferID
+        )
+
+        ProviderLog.lifecycle.info(
+            "Creating \(isFolder ? "folder" : "file", privacy: .public) \(destination.rawValue, privacy: .public)"
+        )
+
+        let task = Task {
+            defer {
+                progress.totalUnitCount = max(progress.totalUnitCount, 1)
+                progress.completedUnitCount = progress.totalUnitCount
+                taskRegistry.finish(token)
+            }
+            do {
+                try Task.checkCancellation()
+
+                // A re-import of something already on the phone is answered
+                // with what is there. Sending it again would duplicate the
+                // object, and on this provider a duplicate name is a duplicate
+                // identifier.
+                if options.contains(.mayAlreadyExist),
+                   let existing = try? await backend.item(for: destination) {
+                    completion.value(FileProviderItem(model: existing), [], false, nil)
+                    if let transferID { reporter?.finish(transferID, state: .completed) }
+                    return
+                }
+
+                let created: MTPItem
+                if isFolder {
+                    created = try await backend.createFolder(named: name, in: parentID)
+                } else {
+                    guard let url else {
+                        throw FileProviderSupport.unsupported(
+                            "A file needs its contents before it can be created on an MTP device."
+                        )
+                    }
+                    created = try await withTaskCancellationHandler {
+                        try await backend.createFile(
+                            named: name,
+                            in: parentID,
+                            from: url,
+                            progress: transfer
+                        )
+                    } onCancel: {
+                        transfer.cancel()
+                    }
+                }
+                try Task.checkCancellation()
+
+                // The identifier handed back is this provider's, derived from
+                // the path the object now occupies, not the placeholder the
+                // system put in the template.
+                completion.value(FileProviderItem(model: created), [], false, nil)
+                if let transferID { reporter?.finish(transferID, state: .completed) }
+                ProviderLog.lifecycle.info(
+                    "Created \(created.id.rawValue, privacy: .public)"
+                )
+            } catch {
+                if let transferID {
+                    Self.report(error, for: transferID, to: reporter, transfer: transfer)
+                }
+                ProviderLog.lifecycle.error(
+                    "Could not create \(destination.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                )
+                completion.value(
+                    nil,
+                    [],
+                    false,
+                    await Self.creationError(error, at: destination, backend: backend)
+                )
+            }
+        }
+        token.install(task)
+        progress.cancellationHandler = { token.cancel() }
+        return progress
     }
 
     func modifyItem(
@@ -295,17 +424,174 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
             (any Error)?
         ) -> Void
     ) -> Progress {
-        ProviderLog.lifecycle.notice("Rejected modify request in the read-only prototype")
-        completionHandler(
-            nil,
-            changedFields,
-            false,
-            FileProviderSupport.cannotSynchronize(
-                item.itemIdentifier,
-                description: "Modifying items is disabled in the read-only provider."
+        let progress = Progress(totalUnitCount: 1)
+        let identifier = item.itemIdentifier
+
+        // Everything MTP has no way to express is reported back unchanged.
+        // Returning the same set the system asked for is how a provider says
+        // "not supported", and stops it being asked again for this item.
+        let supported: NSFileProviderItemFields = [
+            .contents,
+            .filename,
+            .parentItemIdentifier,
+        ]
+        let stillPending = changedFields.subtracting(supported)
+        let applicable = changedFields.intersection(supported)
+
+        guard let itemID = MTPItemID(fileProviderIdentifier: identifier.rawValue) else {
+            completionHandler(nil, changedFields, false, FileProviderSupport.noSuchItem(identifier))
+            progress.completedUnitCount = 1
+            return progress
+        }
+
+        guard !applicable.isEmpty else {
+            // Nothing here is ours to apply. Answer with the item as it stands
+            // rather than failing, so the system records the fields as handled.
+            let backend = self.backend
+            let completion = UncheckedSendable(value: completionHandler)
+            guard let token = taskRegistry.begin() else {
+                completionHandler(nil, changedFields, false, FileProviderSupport.cancelled)
+                progress.completedUnitCount = 1
+                return progress
+            }
+            let taskRegistry = self.taskRegistry
+            let task = Task {
+                defer {
+                    progress.completedUnitCount = 1
+                    taskRegistry.finish(token)
+                }
+                do {
+                    let model = try await backend.item(for: itemID)
+                    completion.value(FileProviderItem(model: model), stillPending, false, nil)
+                } catch {
+                    completion.value(
+                        nil,
+                        changedFields,
+                        false,
+                        FileProviderSupport.bridge(error, itemIdentifier: identifier)
+                    )
+                }
+            }
+            token.install(task)
+            progress.cancellationHandler = { token.cancel() }
+            return progress
+        }
+
+        let wantsNewContents = applicable.contains(.contents) && newContents != nil
+        let wantsRelocation = applicable.contains(.filename)
+            || applicable.contains(.parentItemIdentifier)
+        let targetName = item.filename
+        let targetParentIdentifier = item.parentItemIdentifier
+
+        guard !wantsRelocation
+            || MTPItemID(fileProviderIdentifier: targetParentIdentifier.rawValue) != nil
+        else {
+            // Only the domain root and the trash decode to nothing here, and
+            // neither can hold an MTP object.
+            completionHandler(
+                nil,
+                changedFields,
+                false,
+                FileProviderSupport.unsupported(
+                    "Items can only be moved inside a storage on the device."
+                )
             )
+            progress.completedUnitCount = 1
+            return progress
+        }
+        let targetParentID = MTPItemID(fileProviderIdentifier: targetParentIdentifier.rawValue)
+
+        let backend = self.backend
+        let completion = UncheckedSendable(value: completionHandler)
+        guard let token = taskRegistry.begin() else {
+            completionHandler(nil, changedFields, false, FileProviderSupport.cancelled)
+            progress.completedUnitCount = 1
+            return progress
+        }
+        let taskRegistry = self.taskRegistry
+
+        let uploadSize = wantsNewContents ? (newContents.flatMap(Self.fileSize(of:)) ?? 0) : 0
+        let reporter = wantsNewContents ? transferReporter : nil
+        let transferID = reporter?.begin(
+            itemName: targetName,
+            direction: .upload,
+            totalBytes: uploadSize
         )
-        return completedProgress()
+        let transfer = Self.makeTransferProgress(
+            reporting: progress,
+            to: reporter,
+            as: transferID
+        )
+
+        ProviderLog.lifecycle.info(
+            "Modifying \(identifier.rawValue, privacy: .public): \(String(describing: applicable), privacy: .public)"
+        )
+
+        let task = Task {
+            defer {
+                progress.totalUnitCount = max(progress.totalUnitCount, 1)
+                progress.completedUnitCount = progress.totalUnitCount
+                taskRegistry.finish(token)
+            }
+            do {
+                try Task.checkCancellation()
+                var current = try await backend.item(for: itemID)
+
+                // Contents first, while the object is still where both sides
+                // agree it is. A move that follows carries the new bytes with
+                // it; the other order would send bytes to a path the system has
+                // not been told about yet.
+                if wantsNewContents, let newContents {
+                    current = try await withTaskCancellationHandler {
+                        try await backend.replaceContents(
+                            of: current.id,
+                            from: newContents,
+                            progress: transfer
+                        )
+                    } onCancel: {
+                        transfer.cancel()
+                    }
+                    try Task.checkCancellation()
+                }
+
+                if wantsRelocation, let targetParentID {
+                    current = try await backend.moveItem(
+                        current.id,
+                        toParent: targetParentID,
+                        named: targetName
+                    )
+                }
+
+                // The identifier in this reply is not always the one that came
+                // in: identity here is the path, so a rename or a move produces
+                // a different item identifier for the same object. File
+                // Provider reads a changed identifier as a merge — it keeps the
+                // item named in the reply and drops the other from disk — which
+                // is exactly the outcome wanted. See the note on identity in
+                // MTPItemID.
+                completion.value(FileProviderItem(model: current), stillPending, false, nil)
+                if let transferID { reporter?.finish(transferID, state: .completed) }
+                ProviderLog.lifecycle.info(
+                    "Modified \(identifier.rawValue, privacy: .public) into \(current.id.rawValue, privacy: .public)"
+                )
+            } catch {
+                if let transferID {
+                    Self.report(error, for: transferID, to: reporter, transfer: transfer)
+                }
+                ProviderLog.lifecycle.error(
+                    "Could not modify \(identifier.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                )
+                completion.value(
+                    nil,
+                    changedFields,
+                    false,
+                    FileProviderSupport.bridge(error, itemIdentifier: identifier)
+                )
+            }
+        }
+        token.install(task)
+        progress.cancellationHandler = { token.cancel() }
+        return progress
     }
 
     func deleteItem(
@@ -315,8 +601,6 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
         request: NSFileProviderRequest,
         completionHandler: @escaping ((any Error)?) -> Void
     ) -> Progress {
-        ProviderLog.lifecycle.notice("Rejected delete request in the read-only prototype")
-
         let progress = Progress(totalUnitCount: 1)
         guard let itemID = MTPItemID(fileProviderIdentifier: identifier.rawValue) else {
             // Deleting an already-unknown item is idempotent success according
@@ -334,28 +618,55 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
             return progress
         }
         let taskRegistry = self.taskRegistry
+
+        // This domain has no trash, so the system converts a Finder delete into
+        // this call directly and Finder warns that the item goes immediately.
+        // There is no undo below this line: MTP has no recycle bin either.
+        ProviderLog.lifecycle.info("Deleting \(identifier.rawValue, privacy: .public)")
+
         let task = Task {
             defer {
                 progress.completedUnitCount = 1
                 taskRegistry.finish(token)
             }
             do {
-                let model = try await backend.item(for: itemID)
                 try Task.checkCancellation()
-                completion.value(
-                    NSError.fileProviderErrorForRejectedDeletion(
-                        of: FileProviderItem(model: model)
-                    )
+                try await backend.deleteItem(
+                    itemID,
+                    recursive: options.contains(.recursive)
                 )
-            } catch {
-                if let backendError = error as? MTPBackendError,
-                   case .itemNotFound = backendError {
+                completion.value(nil)
+                ProviderLog.lifecycle.info("Deleted \(identifier.rawValue, privacy: .public)")
+            } catch let error as MTPBackendError {
+                switch error {
+                case .itemNotFound:
+                    // Already gone is the outcome that was asked for.
                     completion.value(nil)
-                } else {
+                case .writeUnsupported:
+                    // A storage, or a backend that cannot write at all. Refusing
+                    // the deletion puts the item back on disk instead of leaving
+                    // Finder showing a row that no longer exists anywhere.
+                    if let model = try? await backend.item(for: itemID) {
+                        completion.value(
+                            NSError.fileProviderErrorForRejectedDeletion(
+                                of: FileProviderItem(model: model)
+                            )
+                        )
+                    } else {
+                        completion.value(
+                            FileProviderSupport.bridge(error, itemIdentifier: identifier)
+                        )
+                    }
+                default:
+                    ProviderLog.lifecycle.error(
+                        "Could not delete \(identifier.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                    )
                     completion.value(
                         FileProviderSupport.bridge(error, itemIdentifier: identifier)
                     )
                 }
+            } catch {
+                completion.value(FileProviderSupport.bridge(error, itemIdentifier: identifier))
             }
         }
         token.install(task)
@@ -363,6 +674,26 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
             token.cancel()
         }
         return progress
+    }
+
+    /// Turns a backend failure into the error File Provider needs.
+    ///
+    /// A name collision is the one case that carries a payload: the system can
+    /// resolve it by bouncing one of the two items aside, but only if it is
+    /// handed the item already sitting there.
+    private static func creationError(
+        _ error: any Error,
+        at destination: MTPItemID,
+        backend: any MTPBackend
+    ) async -> NSError {
+        let identifier = NSFileProviderItemIdentifier(destination.fileProviderIdentifier)
+        guard let backendError = error as? MTPBackendError,
+              case .nameInUse = backendError,
+              let existing = try? await backend.item(for: destination)
+        else {
+            return FileProviderSupport.bridge(error, itemIdentifier: identifier)
+        }
+        return FileProviderSupport.collision(with: FileProviderItem(model: existing))
     }
 
     /// Wires one transfer's byte counts into both places they are watched: the
@@ -396,6 +727,11 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
             state: isCancelled ? .cancelled : .failed,
             detail: isCancelled ? nil : error.localizedDescription
         )
+    }
+
+    private static func fileSize(of url: URL) -> UInt64? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))
+            .flatMap { ($0[.size] as? NSNumber)?.uint64Value }
     }
 
     /// Without this, macOS renders a folder of photos by materializing every
@@ -520,11 +856,5 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
             remainders: remainders,
             enumeratesDocument: enumeratesDocument
         )
-    }
-
-    private func completedProgress() -> Progress {
-        let progress = Progress(totalUnitCount: 1)
-        progress.completedUnitCount = 1
-        return progress
     }
 }

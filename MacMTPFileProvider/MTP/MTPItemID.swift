@@ -126,6 +126,27 @@ struct MTPItemID: RawRepresentable, Codable, Hashable, Sendable, CustomStringCon
         return MTPItemID(storageID: storageID, components: components.dropLast())
     }
 
+    /// Whether this item sits anywhere below `ancestor`.
+    func isDescendant(of ancestor: MTPItemID) -> Bool {
+        guard storageID == ancestor.storageID,
+              components.count > ancestor.components.count
+        else {
+            return false
+        }
+        return components.starts(with: ancestor.components)
+    }
+
+    /// This identifier with `oldAncestor` replaced by `newAncestor`, for
+    /// rewriting the paths below a folder that was renamed or moved. Returns
+    /// `nil` when this item is not below `oldAncestor`.
+    func reparented(from oldAncestor: MTPItemID, to newAncestor: MTPItemID) -> MTPItemID? {
+        guard isDescendant(of: oldAncestor) else { return nil }
+        return MTPItemID(
+            storageID: newAncestor.storageID,
+            components: newAncestor.components + components.dropFirst(oldAncestor.components.count)
+        )
+    }
+
     func appending(_ component: String) -> MTPItemID {
         MTPItemID(storageID: storageID, components: components + [component])
     }

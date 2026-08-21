@@ -60,12 +60,34 @@ struct MTPDeviceRegistry: Sendable {
         try loadDevices().first { $0.domainIdentifierRawValue == identifier }
     }
 
+    private var metadataDirectoryURL: URL {
+        directoryURL.appendingPathComponent("Metadata", isDirectory: true)
+    }
+
     func metadataSnapshotURL(for device: MTPDeviceDescriptor) -> URL {
         // v2 identifies items by path. Earlier snapshots stored MTP object
         // handles, which this device renumbers and reuses, so they must be
         // discarded rather than read.
-        directoryURL
-            .appendingPathComponent("Metadata", isDirectory: true)
-            .appendingPathComponent(device.stableID + "-v2.json", isDirectory: false)
+        //
+        // v3 stores only the fields an identifier cannot supply. A v2 record
+        // repeated the storage, the parent path and the name, all of which are
+        // recoverable from the identifier itself, and the parent alone was a
+        // second full path string per item. Older files are discarded rather
+        // than migrated: the snapshot is a cache, so the cost of ignoring one
+        // is a single cold browse.
+        metadataDirectoryURL
+            .appendingPathComponent(device.stableID + "-v3.json", isDirectory: false)
+    }
+
+    /// Discards every device's metadata snapshot.
+    ///
+    /// Called when the app tears its domains down on quit. A snapshot only
+    /// exists to answer `enumerator(for:)` synchronously after macOS relaunches
+    /// the extension, which happens while a domain is alive. Once the domains
+    /// are gone the file cannot be asked for again, and what it would describe
+    /// on a later launch is a phone that may have changed in the meantime.
+    func removeAllMetadata() throws {
+        guard FileManager.default.fileExists(atPath: metadataDirectoryURL.path) else { return }
+        try FileManager.default.removeItem(at: metadataDirectoryURL)
     }
 }

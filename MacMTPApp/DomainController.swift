@@ -103,6 +103,16 @@ final class DeviceDomainController: ObservableObject {
                     "Removed domain \(domain.identifier.rawValue, privacy: .public) on quit"
                 )
             }
+            // A metadata snapshot only exists to answer `enumerator(for:)`
+            // synchronously after macOS relaunches the extension, which happens
+            // while a domain is alive. With the domains gone nothing can ask
+            // for one again, and keeping it means the next launch decodes
+            // metadata describing a phone that may have changed while the app
+            // was closed. Measured with a Finder window left open on a folder:
+            // after the domains are removed and re-added, macOS asks only for
+            // the working set and the root, never for the folder's identifier.
+            try? MTPDeviceRegistry.live().removeAllMetadata()
+
             registeredDeviceIDs = []
             registeredRealDeviceIDs = []
             Self.logger.info("Removed \(domains.count) domain(s) on quit")

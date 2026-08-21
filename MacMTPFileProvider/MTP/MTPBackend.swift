@@ -27,6 +27,48 @@ protocol MTPBackend: Sendable {
     /// has none. Never falls back to downloading the full object: the whole
     /// point is to keep a folder of photos off the content-transfer path.
     func thumbnail(for id: MTPItemID) async throws -> Data?
+
+    // MARK: - Mutation
+
+    /// Creates an empty folder and returns it as the device now describes it.
+    func createFolder(named name: String, in parent: MTPItemID) async throws -> MTPItem
+
+    /// Sends a local file into a container as a new object.
+    ///
+    /// `name` is passed separately from `source` because the file handed over
+    /// by File Provider lives under a temporary name of the system's choosing.
+    func createFile(
+        named name: String,
+        in parent: MTPItemID,
+        from source: URL,
+        progress: MTPTransferProgress?
+    ) async throws -> MTPItem
+
+    /// Removes an object.
+    ///
+    /// `recursive` is File Provider's word, and it decides what happens to a
+    /// container that is not empty: with it, everything below goes too;
+    /// without it, the deletion has to be refused rather than quietly widened.
+    func deleteItem(_ id: MTPItemID, recursive: Bool) async throws
+
+    /// Renames an object, moves it, or both, and returns it at its new
+    /// location. Renaming and moving are one operation here because identity is
+    /// the path: both change the identifier, and doing them in two steps would
+    /// publish an identifier for a location the item only briefly occupied.
+    func moveItem(
+        _ id: MTPItemID,
+        toParent parent: MTPItemID,
+        named name: String
+    ) async throws -> MTPItem
+
+    /// Replaces an object's bytes, keeping its name and parent — and therefore
+    /// its identifier.
+    func replaceContents(
+        of id: MTPItemID,
+        from source: URL,
+        progress: MTPTransferProgress?
+    ) async throws -> MTPItem
+
     func invalidate()
 }
 
@@ -36,6 +78,47 @@ extension MTPBackend {
     /// A backend that never serves a stale page is never asked to refresh one.
     func refreshListing(of itemID: MTPItemID) async throws -> MTPListingChanges {
         .none
+    }
+
+    // Read-only backends inherit these. `writeUnsupported` is deliberately
+    // distinct from a failed write: the extension turns it into a "the provider
+    // does not do this" answer that stops macOS from retrying, where a failure
+    // is retried.
+    func createFolder(named name: String, in parent: MTPItemID) async throws -> MTPItem {
+        throw MTPBackendError.writeUnsupported("creating folders")
+    }
+
+    func createFile(
+        named name: String,
+        in parent: MTPItemID,
+        from source: URL,
+        progress: MTPTransferProgress?
+    ) async throws -> MTPItem {
+        throw MTPBackendError.writeUnsupported("uploading files")
+    }
+
+    func deleteItem(_ id: MTPItemID, recursive: Bool) async throws {
+        throw MTPBackendError.writeUnsupported("deleting items")
+    }
+
+    func deleteItem(_ id: MTPItemID) async throws {
+        try await deleteItem(id, recursive: true)
+    }
+
+    func moveItem(
+        _ id: MTPItemID,
+        toParent parent: MTPItemID,
+        named name: String
+    ) async throws -> MTPItem {
+        throw MTPBackendError.writeUnsupported("renaming and moving items")
+    }
+
+    func replaceContents(
+        of id: MTPItemID,
+        from source: URL,
+        progress: MTPTransferProgress?
+    ) async throws -> MTPItem {
+        throw MTPBackendError.writeUnsupported("changing file contents")
     }
 
     func thumbnail(for id: MTPItemID) async throws -> Data? { nil }
@@ -125,6 +208,13 @@ enum MTPBackendError: Error, Equatable, Sendable {
     case contentGenerationFailed(MTPItemID)
     case deviceUnavailable(String)
     case operationFailed(String)
+    /// A name is already taken in the destination container. MTP itself permits
+    /// two objects with one name in one folder; this provider cannot, because
+    /// the path is the identity.
+    case nameInUse(MTPItemID)
+    /// A container was asked to go without its contents being included.
+    case containerNotEmpty(MTPItemID)
+    case writeUnsupported(String)
 }
 
 extension MTPBackendError: LocalizedError {
@@ -142,6 +232,74 @@ extension MTPBackendError: LocalizedError {
             "The MTP device is unavailable. \(detail)"
         case .operationFailed(let detail):
             "The MTP operation failed. \(detail)"
+        case .nameInUse(let id):
+            "Something named \(id.name ?? id.rawValue) is already there."
+        case .containerNotEmpty(let id):
+            "\(id.name ?? id.rawValue) still has items in it."
+        case .writeUnsupported(let operation):
+            "This device connection does not support \(operation)."
         }
     }
+}
+
+struct UnavailableMTPBackend: MTPBackend, Sendable {
+    let detail: String
+
+    func cachedItem(for id: MTPItemID) -> MTPItem? { nil }
+    func rootItems() async throws -> [MTPItem] { throw error }
+    func workingSetItems() async throws -> [MTPItem] { throw error }
+    func children(of itemID: MTPItemID) async throws -> [MTPItem] { throw error }
+    func item(for id: MTPItemID) async throws -> MTPItem { throw error }
+    func fetchContents(
+        of id: MTPItemID,
+        to destination: URL,
+        progress: MTPTransferProgress?
+    ) async throws { throw error }
+
+    // Explicitly a device problem rather than the protocol's default "this
+    // provider does not do writes". The distinction reaches the user: an
+    // unavailable device is worth retrying once the phone is unlocked, and
+    // macOS only retries the transient one.
+    func createFolder(named name: String, in parent: MTPItemID) async throws -> MTPItem {
+        throw error
+    }
+
+    func createFile(
+        named name: String,
+        in parent: MTPItemID,
+        from source: URL,
+        progress: MTPTransferProgress?
+    ) async throws -> MTPItem { throw error }
+
+    func deleteItem(_ id: MTPItemID, recursive: Bool) async throws { throw error }
+
+    func moveItem(
+        _ id: MTPItemID,
+        toParent parent: MTPItemID,
+        named name: String
+    ) async throws -> MTPItem { throw error }
+
+    func replaceContents(
+        of id: MTPItemID,
+        from source: URL,
+        progress: MTPTransferProgress?
+    ) async throws -> MTPItem { throw error }
+
+    private var error: MTPBackendError { .deviceUnavailable(detail) }
+}
+
+/// Serves an empty hierarchy. The placeholder domain is never browsed by a
+/// person, but macOS still enumerates it, and an empty root settles that in one
+/// exchange where an error would be retried.
+struct EmptyMTPBackend: MTPBackend, Sendable {
+    func cachedItem(for id: MTPItemID) -> MTPItem? { nil }
+    func rootItems() async throws -> [MTPItem] { [] }
+    func workingSetItems() async throws -> [MTPItem] { [] }
+    func children(of itemID: MTPItemID) async throws -> [MTPItem] { [] }
+    func item(for id: MTPItemID) async throws -> MTPItem { throw MTPBackendError.itemNotFound(id) }
+    func fetchContents(
+        of id: MTPItemID,
+        to destination: URL,
+        progress: MTPTransferProgress?
+    ) async throws { throw MTPBackendError.contentsUnavailable(id) }
 }

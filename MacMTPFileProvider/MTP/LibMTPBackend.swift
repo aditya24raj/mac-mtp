@@ -307,6 +307,425 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         }
     }
 
+    // MARK: - Mutation
+
+    func createFolder(named name: String, in parent: MTPItemID) async throws -> MTPItem {
+        let id = try await validatedDestination(named: name, in: parent)
+        let parentHandle = try await writeParentHandle(for: parent)
+        let storageID = parent.storageID
+
+        let handle = try await session.perform { device -> UInt32 in
+            guard let mutableName = strdup(name) else {
+                throw MTPBackendError.operationFailed("Out of memory naming the new folder.")
+            }
+            defer { free(mutableName) }
+            let handle = LIBMTP_Create_Folder(device, mutableName, parentHandle, storageID)
+            guard handle != 0 else {
+                throw MTPBackendError.operationFailed(
+                    Self.errorDetail(from: device) ?? "libmtp could not create the folder."
+                )
+            }
+            return handle
+        }
+
+        let folder = MTPItem(
+            id: id,
+            storageID: storageID,
+            parentID: parent,
+            name: name,
+            kind: .folder,
+            size: nil,
+            modificationDate: Date()
+        )
+        record(folder, handle: handle, in: parent)
+        Self.logger.info("Created folder \(id.rawValue, privacy: .public) as handle \(handle)")
+        return folder
+    }
+
+    func createFile(
+        named name: String,
+        in parent: MTPItemID,
+        from source: URL,
+        progress: MTPTransferProgress?
+    ) async throws -> MTPItem {
+        let id = try await validatedDestination(named: name, in: parent)
+        let item = try await send(source, named: name, to: parent, progress: progress)
+        Self.logger.info("Uploaded \(id.rawValue, privacy: .public)")
+        return item
+    }
+
+    func deleteItem(_ id: MTPItemID, recursive: Bool) async throws {
+        let item = try await self.item(for: id)
+        guard item.kind != .storage else {
+            throw MTPBackendError.writeUnsupported("deleting a storage")
+        }
+        if !recursive, item.kind.isContainer {
+            // Read the folder before touching it. The answer decides whether
+            // this call is allowed at all, so a listing from twenty seconds ago
+            // is not good enough.
+            guard try await listing(of: id, refresh: true).items.isEmpty else {
+                throw MTPBackendError.containerNotEmpty(id)
+            }
+        }
+
+        try await deleteSubtree(item)
+
+        listings.removeSubtree(at: id)
+        if let parent = id.parent {
+            listings.remove(parent)
+        }
+        cache.removeSubtree(at: id)
+        Self.logger.info("Deleted \(id.rawValue, privacy: .public)")
+    }
+
+    func moveItem(
+        _ id: MTPItemID,
+        toParent parent: MTPItemID,
+        named name: String
+    ) async throws -> MTPItem {
+        let item = try await self.item(for: id)
+        guard item.kind != .storage else {
+            throw MTPBackendError.writeUnsupported("moving a storage")
+        }
+
+        let destination = parent.appending(name)
+        guard destination != id else { return item }
+        // A folder dropped inside itself would detach the whole subtree from
+        // the tree, and MTP has no notion of the cycle that creates.
+        guard !destination.isDescendant(of: id) else {
+            throw MTPBackendError.operationFailed("A folder cannot be moved inside itself.")
+        }
+        guard parent.storageID == id.storageID else {
+            // MoveObject across storages is optional in MTP and Android
+            // responders reject it. Copying instead would be a different
+            // operation with a different failure mode; say so rather than
+            // pretending.
+            throw MTPBackendError.writeUnsupported("moving between storages")
+        }
+        _ = try await validatedDestination(named: name, in: parent)
+
+        let handle = try await resolveVerifiedHandle(for: id, expecting: item)
+        let didMove = parent != id.parent
+        let didRename = name != item.name
+
+        // Ordered move-then-rename so that a device which refuses MoveObject
+        // outright — some responders do — fails before the name has been
+        // touched, leaving the item exactly as it was.
+        if didMove {
+            let parentHandle = try await writeParentHandle(for: parent)
+            try await session.perform { device in
+                guard LIBMTP_Move_Object(device, handle, parent.storageID, parentHandle) == 0 else {
+                    throw MTPBackendError.operationFailed(
+                        Self.errorDetail(from: device) ?? "libmtp could not move the object."
+                    )
+                }
+            }
+        }
+        if didRename {
+            do {
+                try await setFilename(name, on: handle)
+            } catch {
+                // The move already landed. Put the object back where it was so
+                // the failure leaves one recoverable state rather than an item
+                // at a path nobody asked for.
+                if didMove, let originalParent = id.parent {
+                    await rollBackMove(of: handle, to: originalParent)
+                }
+                throw error
+            }
+        }
+
+        let moved = MTPItem(
+            id: destination,
+            storageID: destination.storageID,
+            parentID: parent,
+            name: name,
+            kind: item.kind,
+            size: item.size,
+            modificationDate: item.modificationDate
+        )
+        // Both listings are dropped rather than patched: the handles under a
+        // moved folder are unchanged, but every identifier below it is not, and
+        // a half-rewritten listing is worse than one re-read.
+        listings.removeSubtree(at: id)
+        if let originalParent = id.parent { listings.remove(originalParent) }
+        listings.remove(parent)
+        cache.moveSubtree(from: id, to: destination)
+        cache.merge([moved])
+        Self.logger.info(
+            "Moved \(id.rawValue, privacy: .public) to \(destination.rawValue, privacy: .public)"
+        )
+        return moved
+    }
+
+    func replaceContents(
+        of id: MTPItemID,
+        from source: URL,
+        progress: MTPTransferProgress?
+    ) async throws -> MTPItem {
+        let existing = try await item(for: id)
+        guard existing.kind == .file else {
+            throw MTPBackendError.contentsUnavailable(id)
+        }
+        guard let parent = id.parent else {
+            throw MTPBackendError.itemNotFound(id)
+        }
+
+        // MTP cannot rewrite an object in place, so this is upload, delete,
+        // rename. The new bytes are sent first and under a different name: the
+        // ordering that deletes first would lose the file outright if the phone
+        // filled up or was unplugged partway through the upload.
+        let temporaryName = Self.temporaryUploadName(for: existing.name)
+        let uploaded = try await send(source, named: temporaryName, to: parent, progress: progress)
+
+        do {
+            try await deleteSubtree(existing)
+        } catch {
+            // The original is still there and now has a sibling holding the new
+            // bytes. Remove the sibling rather than leave one behind on every
+            // failed save.
+            try? await deleteSubtree(uploaded)
+            listings.remove(parent)
+            throw error
+        }
+
+        let handle = try await resolveVerifiedHandle(for: uploaded.id, expecting: uploaded)
+        try await setFilename(existing.name, on: handle)
+
+        let replaced = MTPItem(
+            id: id,
+            storageID: id.storageID,
+            parentID: parent,
+            name: existing.name,
+            kind: .file,
+            size: uploaded.size,
+            modificationDate: Date()
+        )
+        listings.remove(parent)
+        cache.merge([replaced])
+        Self.logger.info("Replaced the contents of \(id.rawValue, privacy: .public)")
+        return replaced
+    }
+
+    /// Sends a local file into a container and returns it as it now exists.
+    private func send(
+        _ source: URL,
+        named name: String,
+        to parent: MTPItemID,
+        progress: MTPTransferProgress?
+    ) async throws -> MTPItem {
+        let attributes = try FileManager.default.attributesOfItem(atPath: source.path)
+        let size = (attributes[.size] as? NSNumber)?.uint64Value ?? 0
+        let parentHandle = try await writeParentHandle(for: parent)
+        let storageID = parent.storageID
+        let sourcePath = source.path
+
+        let handle = try await session.perform { device -> UInt32 in
+            guard let metadata = LIBMTP_new_file_t() else {
+                throw MTPBackendError.operationFailed("Out of memory describing the upload.")
+            }
+            // `LIBMTP_destroy_file_t` frees `filename`, so the copy handed over
+            // here is owned by libmtp from this point.
+            defer { LIBMTP_destroy_file_t(metadata) }
+            metadata.pointee.filename = strdup(name)
+            metadata.pointee.filesize = size
+            metadata.pointee.parent_id = parentHandle
+            metadata.pointee.storage_id = storageID
+            metadata.pointee.filetype = Self.filetype(forName: name)
+
+            let result = sourcePath.withCString { path -> Int32 in
+                guard let progress else {
+                    return LIBMTP_Send_File_From_File(device, path, metadata, nil, nil)
+                }
+                return withExtendedLifetime(progress) {
+                    LIBMTP_Send_File_From_File(
+                        device,
+                        path,
+                        metadata,
+                        { sent, total, context in
+                            guard let context else { return 0 }
+                            let progress = Unmanaged<MTPTransferProgress>
+                                .fromOpaque(context)
+                                .takeUnretainedValue()
+                            progress.report(sent: sent, total: total)
+                            return progress.isCancelled ? 1 : 0
+                        },
+                        Unmanaged.passUnretained(progress).toOpaque()
+                    )
+                }
+            }
+            guard result == 0 else {
+                if progress?.isCancelled == true {
+                    throw CancellationError()
+                }
+                throw MTPBackendError.operationFailed(
+                    Self.errorDetail(from: device) ?? "libmtp could not upload \(name)."
+                )
+            }
+            return metadata.pointee.item_id
+        }
+
+        let uploaded = MTPItem(
+            id: parent.appending(name),
+            storageID: storageID,
+            parentID: parent,
+            name: name,
+            kind: .file,
+            size: size,
+            modificationDate: Date()
+        )
+        record(uploaded, handle: handle, in: parent)
+        return uploaded
+    }
+
+    /// Deletes an object, emptying a container first.
+    ///
+    /// A responder is free to refuse DeleteObject on a non-empty association,
+    /// and nothing in the protocol says which will. Emptying it depth-first
+    /// costs a round trip per object but behaves the same everywhere, and a
+    /// folder deletion is something a person asked for and is waiting on
+    /// exactly once.
+    private func deleteSubtree(_ item: MTPItem) async throws {
+        if item.kind.isContainer {
+            for child in try await listing(of: item.id, refresh: true).items {
+                try await deleteSubtree(child)
+            }
+        }
+
+        let handle = try await resolveVerifiedHandle(for: item.id, expecting: item)
+        try await session.perform { device in
+            guard LIBMTP_Delete_Object(device, handle) == 0 else {
+                throw MTPBackendError.operationFailed(
+                    Self.errorDetail(from: device) ?? "libmtp could not delete \(item.name)."
+                )
+            }
+        }
+        listings.remove(item.id)
+    }
+
+    private func setFilename(_ name: String, on handle: UInt32) async throws {
+        try await session.perform { device in
+            guard let mutableName = strdup(name) else {
+                throw MTPBackendError.operationFailed("Out of memory naming the object.")
+            }
+            defer { free(mutableName) }
+            guard LIBMTP_Set_Object_Filename(device, handle, mutableName) == 0 else {
+                throw MTPBackendError.operationFailed(
+                    Self.errorDetail(from: device) ?? "libmtp could not rename the object."
+                )
+            }
+        }
+    }
+
+    private func rollBackMove(of handle: UInt32, to parent: MTPItemID) async {
+        do {
+            let parentHandle = try await writeParentHandle(for: parent)
+            try await session.perform { device in
+                if LIBMTP_Move_Object(device, handle, parent.storageID, parentHandle) != 0 {
+                    LIBMTP_Clear_Errorstack(device)
+                }
+            }
+        } catch {
+            Self.logger.error(
+                "Could not put handle \(handle) back in \(parent.rawValue, privacy: .public) after a failed rename"
+            )
+        }
+        listings.remove(parent)
+    }
+
+    /// The parent handle a write operation should name for a container.
+    ///
+    /// A storage root is `LIBMTP_FILES_AND_FOLDERS_ROOT`, the same sentinel
+    /// listing uses — not zero. The device is asymmetric here and it is worth
+    /// being explicit about why, because zero looks correct: the bulk property
+    /// query reports objects sitting in a storage root with `ParentObject` 0,
+    /// so zero is what the device *says* a root child's parent is. It is not
+    /// what the device *accepts* when creating one. Android's responder maps
+    /// the sentinel to the storage root in `SendObjectInfo` and treats any
+    /// other value as a real object handle, so zero comes back as
+    /// "PTP Invalid Object Handle" — measured on a Pixel 6a, where creating a
+    /// folder at the storage root failed on 0 and succeeded on the sentinel.
+    private func writeParentHandle(for parent: MTPItemID) async throws -> UInt32 {
+        guard parent.kind == .object else { return Self.rootParentHandle }
+        let container = try await item(for: parent)
+        guard container.kind.isContainer else {
+            throw MTPBackendError.notAContainer(parent)
+        }
+        return try await resolveVerifiedHandle(for: parent, expecting: container)
+    }
+
+    /// Confirms a container will accept a new name, and returns the identifier
+    /// that name will have.
+    ///
+    /// MTP itself permits two objects with the same name in one folder. This
+    /// provider cannot represent that — the path is the identity — so the check
+    /// is not politeness, it is what keeps two objects from claiming one
+    /// identifier.
+    private func validatedDestination(
+        named name: String,
+        in parent: MTPItemID
+    ) async throws -> MTPItemID {
+        guard !name.isEmpty, !name.contains("/") else {
+            throw MTPBackendError.operationFailed("“\(name)” is not a usable name on this device.")
+        }
+        let container = try await item(for: parent)
+        guard container.kind.isContainer else {
+            throw MTPBackendError.notAContainer(parent)
+        }
+        let id = parent.appending(name)
+        // Read fresh: the folder may have been listed minutes ago, and a
+        // collision missed here is a duplicate identifier rather than a
+        // recoverable error.
+        if try await listing(of: parent, refresh: true).items.contains(where: { $0.name == name }) {
+            throw MTPBackendError.nameInUse(id)
+        }
+        return id
+    }
+
+    /// Adds a just-created object to the caches, so the folder it landed in can
+    /// be answered without re-reading the device first.
+    private func record(_ item: MTPItem, handle: UInt32, in parent: MTPItemID) {
+        listings.insert(item, handle: handle, into: parent)
+        cache.merge([item])
+    }
+
+    private static func temporaryUploadName(for name: String) -> String {
+        // Dot-prefixed so that if a failure strands one, Finder does not show
+        // it; suffixed so it cannot collide with the file being replaced.
+        ".macmtp-\(UUID().uuidString.prefix(8))-\(name)"
+    }
+
+    /// Android maps an object's format from its own name in most cases, but
+    /// sending a plausible format up front keeps media out of the "unknown"
+    /// bucket that some responders decline to index.
+    private static func filetype(forName name: String) -> LIBMTP_filetype_t {
+        switch (name as NSString).pathExtension.lowercased() {
+        case "jpg", "jpeg": LIBMTP_FILETYPE_JPEG
+        case "png": LIBMTP_FILETYPE_PNG
+        case "gif": LIBMTP_FILETYPE_GIF
+        case "bmp": LIBMTP_FILETYPE_BMP
+        case "tif", "tiff": LIBMTP_FILETYPE_TIFF
+        case "heic", "heif": LIBMTP_FILETYPE_UNKNOWN
+        case "mp3": LIBMTP_FILETYPE_MP3
+        case "m4a": LIBMTP_FILETYPE_M4A
+        case "wav": LIBMTP_FILETYPE_WAV
+        case "flac": LIBMTP_FILETYPE_FLAC
+        case "ogg": LIBMTP_FILETYPE_OGG
+        case "mp4", "m4v": LIBMTP_FILETYPE_MP4
+        case "mov": LIBMTP_FILETYPE_QT
+        case "avi": LIBMTP_FILETYPE_AVI
+        case "wmv": LIBMTP_FILETYPE_WMV
+        case "mpg", "mpeg": LIBMTP_FILETYPE_MPEG
+        case "3gp": LIBMTP_FILETYPE_MP4
+        case "txt", "log", "md": LIBMTP_FILETYPE_TEXT
+        case "html", "htm": LIBMTP_FILETYPE_HTML
+        case "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx":
+            LIBMTP_FILETYPE_DOC
+        case "zip": LIBMTP_FILETYPE_UNKNOWN
+        default: LIBMTP_FILETYPE_UNKNOWN
+        }
+    }
+
     // MARK: - Listing and handle resolution
 
     /// Lists a container, caching the result for this session.
@@ -918,8 +1337,31 @@ private final class MTPDirectoryListingCache: @unchecked Sendable {
         lock.withLock { listingsByFolder[folder] = listing }
     }
 
+    /// Adds a newly created object to its folder's listing, if that folder has
+    /// one. A folder nobody has listed needs nothing: the next read finds it.
+    func insert(_ item: MTPItem, handle: UInt32, into folder: MTPItemID) {
+        lock.withLock {
+            guard let existing = listingsByFolder[folder] else { return }
+            listingsByFolder[folder] = existing.inserting(item, handle: handle)
+        }
+    }
+
     func remove(_ folder: MTPItemID) {
         _ = lock.withLock { listingsByFolder.removeValue(forKey: folder) }
+    }
+
+    /// Drops the listings of every folder below `folder`, and of `folder`
+    /// itself. Used after a delete or a move, where the identifiers those
+    /// listings are filed under no longer name anything.
+    func removeSubtree(at folder: MTPItemID) {
+        lock.withLock {
+            let affected = listingsByFolder.keys.filter {
+                $0 == folder || $0.isDescendant(of: folder)
+            }
+            for key in affected {
+                listingsByFolder.removeValue(forKey: key)
+            }
+        }
     }
 
     func removeAll() {
@@ -1080,37 +1522,4 @@ private final class MTPUSBExecutor: @unchecked Sendable {
 
         func cancel() { lock.withLock { cancelled = true } }
     }
-}
-
-struct UnavailableMTPBackend: MTPBackend, Sendable {
-    let detail: String
-
-    func cachedItem(for id: MTPItemID) -> MTPItem? { nil }
-    func rootItems() async throws -> [MTPItem] { throw error }
-    func workingSetItems() async throws -> [MTPItem] { throw error }
-    func children(of itemID: MTPItemID) async throws -> [MTPItem] { throw error }
-    func item(for id: MTPItemID) async throws -> MTPItem { throw error }
-    func fetchContents(
-        of id: MTPItemID,
-        to destination: URL,
-        progress: MTPTransferProgress?
-    ) async throws { throw error }
-
-    private var error: MTPBackendError { .deviceUnavailable(detail) }
-}
-
-/// Serves an empty hierarchy. The placeholder domain is never browsed by a
-/// person, but macOS still enumerates it, and an empty root settles that in one
-/// exchange where an error would be retried.
-struct EmptyMTPBackend: MTPBackend, Sendable {
-    func cachedItem(for id: MTPItemID) -> MTPItem? { nil }
-    func rootItems() async throws -> [MTPItem] { [] }
-    func workingSetItems() async throws -> [MTPItem] { [] }
-    func children(of itemID: MTPItemID) async throws -> [MTPItem] { [] }
-    func item(for id: MTPItemID) async throws -> MTPItem { throw MTPBackendError.itemNotFound(id) }
-    func fetchContents(
-        of id: MTPItemID,
-        to destination: URL,
-        progress: MTPTransferProgress?
-    ) async throws { throw MTPBackendError.contentsUnavailable(id) }
 }

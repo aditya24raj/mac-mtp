@@ -25,8 +25,8 @@ Pixel 6a                           dynamic domain display name
 - `Shared/FakeDeviceDescriptor.swift` models discovery output: stable device identity, user-visible name, and fixture selection. The app, extension, and tests compile this same Foundation-only source.
 - `MacMTP` is the SwiftUI containing app. It synchronizes ready real devices automatically and provides Connect/Disconnect actions for the optional fake fixtures.
 - `MacMTPFileProvider` is the embedded `com.apple.fileprovider-nonui` app extension. macOS creates a separate extension instance for each domain; the instance selects the matching device backend from `domain.identifier`.
-- `MacMTPFileProvider/MTP` is independent of FileProvider. It contains `MTPItemID`, `MTPItem`, the async `MTPBackend` protocol, `MTPTransferProgress`, the bounded `MTPMetadataCache`, the immutable `FakeMTPBackend`, and the read-only `LibMTPBackend`.
-- `MacMTPTests` compiles the backend and File Provider adapter sources into a small logic-test bundle. This keeps the proof of concept free of an extra framework while testing stable MTP identities, materialized bytes, metadata mapping, repeated and paged enumeration, and the complete working set.
+- `MacMTPFileProvider/MTP` is independent of FileProvider. It contains `MTPItemID`, `MTPItem`, the async `MTPBackend` protocol, `MTPTransferProgress`, the bounded `MTPMetadataCache`, `FakeMTPBackend`, and `LibMTPBackend`. `MTPBackend` covers both directions: enumeration and content fetch, plus folder creation, upload, delete, move/rename, and content replacement. Backends that cannot write inherit defaults reporting `writeUnsupported`.
+- `MacMTPTests` compiles the backend and File Provider adapter sources into a small logic-test bundle. This keeps the proof of concept free of an extra framework while testing stable MTP identities, materialized bytes, metadata mapping, repeated and paged enumeration, the complete working set, and the write path against the fixture device.
 
 The intended replacement boundary is:
 
@@ -37,7 +37,7 @@ Finder → File Provider extension → MTPBackend → LibMTPBackend → libmtp/l
 
 Item identity is the storage plus the object's path. MTP object handles were the obvious choice, and the spec treats them as the identity, but this responder renumbers them: observed on a Pixel 6a inside a single connection, `DCIM/Camera` moved from handle 27 to 4804 while handle 27 was reassigned to a different folder. A cached handle can therefore resolve to the *wrong* object rather than merely a missing one, which would mean Finder copying the wrong bytes. File Provider separately requires item identifiers to stay stable across extension relaunches, which handle-derived identifiers cannot promise. Handles are still used, but only as a per-session cache discovered by listing a folder, and a content fetch re-reads the object's name and size to confirm the handle still names it before transferring. Thumbnails skip that check and self-heal instead, because at 13 ms each a verification round trip would double their cost and a stale preview corrects itself.
 
-The real backend maintains a bounded durable metadata snapshot for synchronous File Provider lookups, serializes USB operations through a persistent uncached per-domain session, and downloads a file into File Provider's temporary volume when Finder materializes it. A transfer in either direction reports its bytes to Finder's progress and aborts from libmtp's progress callback when Finder cancels it. Folder enumeration always starts from live child handles; the durable cache is never treated as folder contents. Containers with at least eight children — storage roots included, since MTP reports their objects with parent object 0 — use a depth-one bulk MTP property query and then serve Finder's pages from that verified live snapshot; only folders below that read metadata one object at a time. Devices that reject the bulk query retain the slower per-item fallback, and a device that fails to answer it three folders running stops being asked. Isolated handles for objects Android removed before their metadata could be read are skipped.
+The real backend maintains a bounded durable metadata snapshot for synchronous File Provider lookups, serializes USB operations through a persistent uncached per-domain session, and downloads a file into File Provider's temporary volume when Finder materializes it. A transfer in either direction reports its bytes to Finder's progress and aborts from libmtp's progress callback when Finder cancels it. Writes share that session and that queue, so an upload delays interactive requests behind it exactly as a download does. Folder enumeration always starts from live child handles; the durable cache is never treated as folder contents. Containers with at least eight children — storage roots included, since MTP reports their objects with parent object 0 — use a depth-one bulk MTP property query and then serve Finder's pages from that verified live snapshot; only folders below that read metadata one object at a time. Devices that reject the bulk query retain the slower per-item fallback, and a device that fails to answer it three folders running stops being asked. Isolated handles for objects Android removed before their metadata could be read are skipped.
 
 An object is only addressable after its parent folder has been listed in the current MTP session. Measured on a Pixel 6a: from a fresh session that listed only the storage root, requesting metadata, a thumbnail, or content for a photo in `DCIM/Camera` fails on all three, and listing that folder fails too; walking the storage root, then `DCIM`, then `Camera` makes every one of them succeed. The durable metadata snapshot is what makes this reachable, since it answers lookups without touching USB and so lets File Provider ask to open a file whose folder this process never listed — which is exactly what happens after a reconnect or an extension relaunch. The backend therefore walks the cached ancestor chain and lists any container the session has not listed yet before touching an object.
 
@@ -61,7 +61,7 @@ The other half of that label is the provider's own name, which Finder takes from
 
 One lifecycle-driven adjustment to the backend API is a synchronous `cachedItem(for:)` metadata lookup. File Provider requires `enumerator(for:request:)` itself to return quickly and synchronously, including rejecting stale identifiers. The libmtp backend serves that lookup from its durable snapshot and never blocks this callback on USB.
 
-Create, modify, and delete callbacks are mandatory parts of `NSFileProviderReplicatedExtension`, even for this read-only phase. They are present, but create/modify return File Provider's terminal `cannotSynchronize` error and delete returns File Provider's rejected-deletion error. Items advertise only read/enumerate capability, and trash support is disabled on the domain.
+`createItem`, `modifyItem`, and `deleteItem` are implemented against MTP's object operations: `LIBMTP_Create_Folder` and `LIBMTP_Send_File_From_File` for creation, `LIBMTP_Delete_Object` for deletion, and `LIBMTP_Move_Object` with `LIBMTP_Set_Object_Filename` for relocation. Items advertise read, write, rename, reparent, and delete capability according to their kind; a storage can be written into but never renamed, moved, or deleted, since MTP has no operation that does any of those to one. Trash support stays disabled on the domain, so Finder converts a delete into an immediate `deleteItem` and warns the user accordingly. See **The write path** below for what MTP's object model costs here.
 
 Useful Apple references:
 
@@ -217,6 +217,162 @@ extension the system kills mid-download stops heartbeating, and only a clock can
 notice that its transfer is never going to finish. Those are dropped rather than
 shown as failed, since nothing observed them fail.
 
+## The write path
+
+Creating, deleting, renaming, moving, and editing all reach the phone. What
+follows is what MTP's object model costs to support them, and where this
+provider had to choose.
+
+Verified end to end on a Pixel 6a (0x18d1:0x4ee1, File Transfer mode): create a
+folder, upload two files, rename, move into a subfolder, edit contents in place,
+delete a file, and delete the tree recursively — each confirmed against the
+device by tearing the domain down and re-reading, so nothing was read back out
+of the local replica. Uploaded bytes round-tripped SHA-256 identical, and the
+content edit left no temporary object behind.
+
+### A rename is a new identifier
+
+Identity here is the storage plus the object's path, not the MTP object handle,
+because this responder renumbers handles within one connection (see the note in
+`MTPItemID`). That choice is what makes browsing safe and what makes renaming
+awkward: the identifier of a renamed or moved item necessarily changes, and
+File Provider identifiers are supposed to be stable for the life of an item.
+
+`modifyItem` has one documented way to return a different identifier than it was
+given — the merge: *"the item returned should carry the itemIdentifier of the
+item with which the item will be merged as well as the resulting state of that
+item. The system will then keep one of the items (the one whose itemIdentifier
+was returned) and remove the other one from disk."* A rename is exactly that
+shape, so that is what this provider does: apply the change on the device and
+answer with the identifier of the path the object now occupies. The system keeps
+the new one and drops the old.
+
+This works and it is within the documented contract, but it is the load-bearing
+assumption of the whole write path and it is worth naming as such. Two known
+consequences:
+
+- Renaming or moving a **folder** changes the identifier of everything below it.
+  Only the folder itself is reported. Its descendants' old identifiers stop
+  resolving, `item(for:)` answers `NSFileProviderErrorNoSuchItem` for them, and
+  the system deletes them from disk and re-enumerates the folder at its new
+  identifier. That is self-correcting but it is a bigger disturbance than a
+  rename should be, and on a large folder it costs the replication described
+  further down all over again.
+- Nothing else may hold the old identifier. Anything that survived it — an alias,
+  a recent item — is broken by the rename, the same way it would be by a delete.
+
+The alternative is a durable synthetic identity: allocate an opaque ID the first
+time an object is seen, persist the ID-to-path mapping alongside the metadata
+snapshot, and rewrite paths under it on a move. That makes rename a metadata
+change instead of a merge and fixes both consequences above. It also touches the
+identifier format (and therefore every stored identifier), the snapshot decode
+that is the largest fixed cost of a cold open, and handle resolution, which walks
+the path down from the storage root. It was not done here. The write path was
+built on path identity first so that the cost of the merge approach is something
+observed rather than predicted.
+
+### The root is not parent zero
+
+Creating an object directly inside a storage takes
+`LIBMTP_FILES_AND_FOLDERS_ROOT` (`0xFFFFFFFF`) as the parent handle, the same
+sentinel enumeration uses — not zero. This is worth stating plainly because zero
+looks correct and is wrong: the depth-one property query reports objects sitting
+in a storage root with `ParentObject` 0, so zero is what the device *says* a root
+child's parent is. It is not what the device *accepts* when creating one.
+Android's responder maps the sentinel to the storage root in `SendObjectInfo` and
+reads any other value as a real object handle.
+
+Measured on a Pixel 6a: `mkdir` at the storage root with parent 0 fails with
+`LIBMTP_Create_Folder: Could not send object info. Error 2009: PTP Invalid
+Object Handle`, and succeeds with the sentinel. The same handle feeds uploads,
+so both were broken by the same mistake.
+
+The failure mode is worth knowing too, because it is quiet. `mkdir` returned
+success and the folder appeared in the listing with a normal mode — the local
+replica had accepted it — while the device had rejected it. Nothing in the shell
+said so; only the extension's log did, and the phantom folder disappeared on the
+next fresh enumeration. **A write that succeeds locally has not necessarily
+reached the phone.** Verifying a write means re-reading it after the replica has
+been discarded.
+
+### Two objects, one name
+
+MTP is happy to keep two objects with the same name in one folder. This provider
+cannot represent that, because both would claim one identifier. So a create or a
+move into an occupied name is refused before it reaches the device, with a fresh
+listing rather than a cached one — a collision missed here is a duplicate
+identifier, not a recoverable error. `createItem` reports it as a File Provider
+collision carrying the item already sitting there, which lets the system resolve
+it by bouncing one of the two aside.
+
+This check is a property of the identity model rather than of Finder, which is
+why it lives in the backend and not in the extension.
+
+### Deleting
+
+The domain has no trash, so Finder converts a delete into `deleteItem` directly
+and warns that the item goes immediately. There is no undo below that line: MTP
+has no recycle bin either.
+
+A folder is emptied depth-first before it is removed. A responder is free to
+refuse `DeleteObject` on a non-empty association and nothing in the protocol says
+which will, so the recursion costs a round trip per object but behaves the same
+everywhere. File Provider's recursive flag is honoured rather than assumed: a
+non-empty folder deleted without it is refused with `directoryNotEmpty`.
+
+Every delete resolves its handle and confirms the handle still names the expected
+object first, for the same reason downloads do. A stale handle on this responder
+resolves to a *different* object rather than to nothing, and deleting the wrong
+file is the worst outcome available here.
+
+### Editing a file in place
+
+MTP cannot rewrite an object's bytes. Saving over a file is therefore upload,
+delete, rename: the new contents go up under a temporary dot-prefixed name in the
+same folder, the original is deleted, and the temporary object takes its name.
+The upload comes first deliberately — the ordering that deletes first loses the
+file outright if the phone fills up or is unplugged partway through. If the
+delete fails, the temporary object is removed rather than left behind.
+
+The identifier does not change across an edit, since the path does not.
+
+### Moving between storages
+
+Refused. `MoveObject` across storages is optional in MTP and Android responders
+reject it. Copying instead would be a different operation with a different
+failure mode, so this says so rather than pretending.
+
+### One upload at a time
+
+`NSExtensionFileProviderUploadPipelineDepth` is 1. There is one MTP session and
+one USB queue per device, so concurrent `createItem` calls cannot overlap on the
+wire anyway; allowing them only produces several outstanding transfers that are
+all waiting, and a Transfers panel showing rows that are not moving.
+
+Copying many files into one folder does not pay a folder listing each. The
+collision check reads the destination through the same freshness window
+enumeration uses, and a newly created object is inserted into that cached
+listing without refreshing its read time — so a run of uploads costs one listing
+per window rather than one per file, while a stale listing still expires on
+schedule.
+
+### Upload progress
+
+Uploads have the same invisibility problem as downloads, in the other direction,
+and Finder is if anything blinder about it: it writes the file into the domain in
+a moment, calls the copy done, and closes its sheet — while the object has not
+started moving over USB yet. Measured on a Pixel 6a: `cp` of a 300 KB file
+returned in 4 ms, and the extension began the upload 13 seconds later when the
+system got round to scheduling it. For a large file the Transfers panel is the only
+thing on screen saying the phone has not got it. Transfers therefore carry a
+direction and the panel says "Uploading to" or "Downloading from" accordingly;
+everything else about the reporting path is shared.
+
+The `NSProgress` returned from `createItem` and `modifyItem` also carries the
+byte counts, as the framework requires, and cancelling it aborts the transfer
+through the same flag a download uses — libmtp's progress callback is the only
+place a blocking C transfer can observe cancellation.
+
 ## Prerequisites and signing
 
 - macOS 14 or newer
@@ -334,9 +490,9 @@ fileproviderctl dump
 
 ## Deliberate Phase 2D limits
 
-The implementation is read-only. There is no upload, create, edit, rename, move, delete, or trash. The change feed finishes delivering a folder that the first enumeration reported short, and delivers the re-read owed by a folder that was served from a listing already out of date (both below). It still has no way to learn about a change on its own: a file added or removed in the camera app surfaces the next time a folder is enumerated past its freshness window, not when it happens. A sync anchor this build cannot read is reported as expired so Finder re-reads the container instead of being stranded on a listing from an older build.
+Writes go to the device but the device is not watched. The change feed finishes delivering a folder that the first enumeration reported short, and delivers the re-read owed by a folder that was served from a listing already out of date (both below). It still has no way to learn about a change on its own: a file added or removed in the camera app surfaces the next time a folder is enumerated past its freshness window, not when it happens. A sync anchor this build cannot read is reported as expired so Finder re-reads the container instead of being stranded on a listing from an older build.
 
-Because identity is the path, renaming or moving a file on the phone reads as a delete plus a create, and two objects with the same name in one folder would collide. Changing the identifier format also invalidates File Provider's stored identifiers: after upgrading from a build that identified items by object handle, already-browsed folders report missing items until the domain is recreated by reconnecting the phone or using **Reset Finder**. Stale identifiers are rejected rather than resolved, so the failure is a visible error rather than the wrong file.
+Changing the identifier format invalidates File Provider's stored identifiers: after upgrading from a build that identified items by object handle, already-browsed folders report missing items until the domain is recreated by reconnecting the phone or using **Reset Finder**. Stale identifiers are rejected rather than resolved, so the failure is a visible error rather than the wrong file.
 
 The fixture rig's working set publishes only the storage roots, matching `LibMTPBackend`. Walking the whole tree there made the rig actively misleading: fileproviderd ingested every item at connect, so a large folder was already in the replica before Finder opened it and appeared fast for a reason no real device shares.
 

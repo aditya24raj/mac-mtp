@@ -37,6 +37,7 @@
 		BA0000000000000000000013 /* TransferWindowAutomation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* TransferWindowAutomation.swift */; };
 		BT0000000000000000000023 /* TransferWindowAutomation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* TransferWindowAutomation.swift */; };
 		BT0000000000000000000024 /* TransferWindowAutomationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000006 /* TransferWindowAutomationTests.swift */; };
+		BT0000000000000000000025 /* WritePathTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000007 /* WritePathTests.swift */; };
 		BE0000000000000000000001 /* FileProviderExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000001 /* FileProviderExtension.swift */; };
 		BE0000000000000000000002 /* FileProviderEnumerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000002 /* FileProviderEnumerator.swift */; };
 		BE0000000000000000000003 /* FileProviderItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000003 /* FileProviderItem.swift */; };
@@ -161,6 +162,7 @@
 		T10000000000000000000004 /* MTPMetadataCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPMetadataCacheTests.swift; sourceTree = "<group>"; };
 		T10000000000000000000005 /* TransferActivityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferActivityTests.swift; sourceTree = "<group>"; };
 		T10000000000000000000006 /* TransferWindowAutomationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferWindowAutomationTests.swift; sourceTree = "<group>"; };
+		T10000000000000000000007 /* WritePathTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WritePathTests.swift; sourceTree = "<group>"; };
 		NAT000000000000000000001 /* module.modulemap */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.module-map; path = module.modulemap; sourceTree = "<group>"; };
 		NAT000000000000000000002 /* shim.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = shim.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -287,6 +289,7 @@
 				T10000000000000000000004 /* MTPMetadataCacheTests.swift */,
 				T10000000000000000000005 /* TransferActivityTests.swift */,
 				T10000000000000000000006 /* TransferWindowAutomationTests.swift */,
+				T10000000000000000000007 /* WritePathTests.swift */,
 			);
 			path = MacMTPTests;
 			sourceTree = "<group>";
@@ -521,6 +524,7 @@
 				BT0000000000000000000022 /* TransferActivityTests.swift in Sources */,
 				BT0000000000000000000023 /* TransferWindowAutomation.swift in Sources */,
 				BT0000000000000000000024 /* TransferWindowAutomationTests.swift in Sources */,
+				BT0000000000000000000025 /* WritePathTests.swift in Sources */,
 				BT0000000000000000000016 /* MTPDeviceDescriptorTests.swift in Sources */,
 				BT0000000000000000000018 /* MTPMetadataCacheTests.swift in Sources */,
 				BT0000000000000000000009 /* FileProviderAdapterTests.swift in Sources */,

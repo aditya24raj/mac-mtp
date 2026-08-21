@@ -39,9 +39,40 @@ final class FileProviderItem: NSObject, NSFileProviderItem, @unchecked Sendable 
     }
 
     var capabilities: NSFileProviderItemCapabilities {
-        // The prototype is deliberately read-only. For folders this bit is also
-        // exposed as `allowsContentEnumerating` by FileProvider.
-        [.allowsReading]
+        // FileProvider spends two bits here and reads each of them two ways:
+        // `allowsContentEnumerating` is `allowsReading`, and
+        // `allowsAddingSubItems` is `allowsWriting`. Each case below names the
+        // reading that applies to its kind, which is why a file and a folder
+        // can look like they differ where the bits do not.
+        guard let model else {
+            // The domain root holds storages, and a storage is not an object
+            // anyone can create, delete, or rename. Nothing may be written
+            // here — only inside a storage.
+            return [.allowsReading]
+        }
+
+        switch model.kind {
+        case .storage:
+            // A storage can be written into but not itself changed: MTP has no
+            // operation that renames, moves, or deletes one.
+            return [.allowsReading, .allowsAddingSubItems]
+        case .folder:
+            return [
+                .allowsReading,
+                .allowsAddingSubItems,
+                .allowsRenaming,
+                .allowsReparenting,
+                .allowsDeleting,
+            ]
+        case .file:
+            return [
+                .allowsReading,
+                .allowsWriting,
+                .allowsRenaming,
+                .allowsReparenting,
+                .allowsDeleting,
+            ]
+        }
     }
 
     var itemVersion: NSFileProviderItemVersion {

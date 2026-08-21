@@ -104,6 +104,12 @@ enum FileProviderSupport {
         )
     }
 
+    /// The name is taken. Handing back the item already sitting there lets the
+    /// system resolve the collision itself by bouncing one of the two aside.
+    static func collision(with item: any NSFileProviderItem) -> NSError {
+        NSError.fileProviderErrorForCollision(with: item)
+    }
+
     static var cancelled: NSError {
         NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError)
     }
@@ -124,6 +130,20 @@ enum FileProviderSupport {
                 return unsupported(backendError.localizedDescription)
             case .contentGenerationFailed:
                 break
+            case .nameInUse:
+                return NSError(
+                    domain: NSFileProviderErrorDomain,
+                    code: NSFileProviderError.filenameCollision.rawValue,
+                    userInfo: [NSLocalizedDescriptionKey: backendError.localizedDescription]
+                )
+            case .containerNotEmpty:
+                return NSError(
+                    domain: NSFileProviderErrorDomain,
+                    code: NSFileProviderError.directoryNotEmpty.rawValue,
+                    userInfo: [NSLocalizedDescriptionKey: backendError.localizedDescription]
+                )
+            case .writeUnsupported:
+                return unsupported(backendError.localizedDescription)
             case .deviceUnavailable, .operationFailed:
                 return cannotSynchronize(
                     itemIdentifier,

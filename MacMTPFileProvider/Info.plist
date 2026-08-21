@@ -36,6 +36,8 @@
 		<string>$(MTP_APP_GROUP)</string>
 		<key>NSExtensionFileProviderDownloadPipelineDepth</key>
 		<integer>2</integer>
+		<key>NSExtensionFileProviderUploadPipelineDepth</key>
+		<integer>1</integer>
 		<key>NSExtensionFileProviderSupportsEnumeration</key>
 		<true/>
 		<key>NSExtensionPointIdentifier</key>

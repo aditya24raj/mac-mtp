@@ -249,7 +249,7 @@ struct ContentView: View {
 
     private var finderSection: some View {
         GroupBox("Verify devices in Finder") {
-            Text("Each ready Android device should appear as its own Finder Location using the device model as its name. Open folders to enumerate the phone over MTP, then open a file to download and materialize it locally. The development fixtures remain separate Locations when connected.")
+            Text("Each ready Android device should appear as its own Finder Location using the device model as its name. Open folders to enumerate the phone over MTP, then open a file to download and materialize it locally. Copying a file in, making a folder, renaming, and deleting all write straight to the phone — there is no trash on the device, so a delete is immediate. The development fixtures remain separate Locations when connected.")
                 .font(.callout)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 4)

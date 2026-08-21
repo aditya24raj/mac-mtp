@@ -102,8 +102,30 @@ final class MTPDeviceDescriptorTests: XCTestCase {
         // object handle are discarded rather than read back as paths.
         XCTAssertEqual(
             registry.metadataSnapshotURL(for: descriptor).lastPathComponent,
-            descriptor.stableID + "-v2.json"
+            descriptor.stableID + "-v3.json"
         )
+    }
+
+    func testRemovingAllMetadataDiscardsEverySnapshot() throws {
+        let directoryURL = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("MTPRegistryTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directoryURL) }
+        let registry = MTPDeviceRegistry(directoryURL: directoryURL)
+        let descriptor = makeDescriptor()
+
+        let snapshotURL = registry.metadataSnapshotURL(for: descriptor)
+        try FileManager.default.createDirectory(
+            at: snapshotURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data("[]".utf8).write(to: snapshotURL)
+
+        try registry.removeAllMetadata()
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: snapshotURL.path))
+        // Removal runs on every quit, including the ones where no device was
+        // ever browsed, so a missing directory has to be a success.
+        XCTAssertNoThrow(try registry.removeAllMetadata())
     }
 
     private func makeDescriptor() -> MTPDeviceDescriptor {
