@@ -30,12 +30,22 @@ final class MTPThumbnailPolicy: @unchecked Sendable {
     ]
 
     private let failuresBeforeBackingOff: Int
+    private let failuresBeforeBackingOffDuringGrace: Int
+    private let graceInterval: TimeInterval
     private let backOffInterval: TimeInterval
     private let maximumRememberedMisses: Int
     private let now: @Sendable () -> Date
 
     private let lock = NSLock()
     private var consecutiveMisses = 0
+    /// Whether the current run of misses started during first contact.
+    ///
+    /// Those misses were held to be no evidence, so they must not be carried
+    /// past the window and spent against the ordinary threshold. Letting them
+    /// through made the grace period a delay rather than a higher bar: the
+    /// count arrived already over the smaller limit, and the first miss after
+    /// the window closed backed the device off on its own.
+    private var missRunStartedDuringFirstContact = false
     private var backedOffUntil: Date?
     /// Whether this device has ever answered with a preview.
     ///
@@ -46,16 +56,30 @@ final class MTPThumbnailPolicy: @unchecked Sendable {
     /// serving them ten at a time — and every icon in view went generic for a
     /// minute. Finder caches those answers, so they stayed generic afterwards.
     private var hasProvidedPreview = false
+    /// When this device was first asked anything.
+    ///
+    /// `hasProvidedPreview` can only protect a device *after* it has answered,
+    /// which leaves the one moment it is least able to: the seconds right after
+    /// connect, while the phone is still waking, locked, or busy with the
+    /// listing of the folder someone just opened. Eight misses there disabled
+    /// previews for the whole session, and because nothing had succeeded, every
+    /// expiry re-armed on the next eight. Misses inside this window are held to
+    /// a much higher bar instead.
+    private var firstAskedAt: Date?
     private var itemsWithoutPreview: Set<MTPItemID> = []
     private var missOrder: [MTPItemID] = []
 
     init(
         failuresBeforeBackingOff: Int = 8,
+        failuresBeforeBackingOffDuringGrace: Int = 60,
+        graceInterval: TimeInterval = 30,
         backOffInterval: TimeInterval = 60,
         maximumRememberedMisses: Int = 4_000,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.failuresBeforeBackingOff = failuresBeforeBackingOff
+        self.failuresBeforeBackingOffDuringGrace = failuresBeforeBackingOffDuringGrace
+        self.graceInterval = graceInterval
         self.backOffInterval = backOffInterval
         self.maximumRememberedMisses = max(1, maximumRememberedMisses)
         self.now = now
@@ -68,13 +92,16 @@ final class MTPThumbnailPolicy: @unchecked Sendable {
 
         return lock.withLock {
             guard !itemsWithoutPreview.contains(item.id) else { return .skip }
-            return isEnabledLocked() ? .ask : .skip
+            guard isEnabledLocked() else { return .skip }
+            markAskedLocked()
+            return .ask
         }
     }
 
     func recordPreview() {
         lock.withLock {
             consecutiveMisses = 0
+            missRunStartedDuringFirstContact = false
             hasProvidedPreview = true
         }
     }
@@ -83,6 +110,8 @@ final class MTPThumbnailPolicy: @unchecked Sendable {
     /// Returns `true` the one time this backs the device off.
     func recordMiss(for item: MTPItem) -> Bool {
         lock.withLock {
+            markAskedLocked()
+
             // A format that carries no preview will not grow one during this
             // session. Remember it instead of paying the round trip again every
             // time Finder scrolls past it.
@@ -100,8 +129,23 @@ final class MTPThumbnailPolicy: @unchecked Sendable {
             // Only a miss on something that should have had a preview says
             // anything about the responder. Counting the rest is what let one
             // folder of PDFs disable previews for the whole device.
+            let duringFirstContact = isFirstContactLocked()
+            if !duringFirstContact, missRunStartedDuringFirstContact {
+                consecutiveMisses = 0
+                missRunStartedDuringFirstContact = false
+            }
             consecutiveMisses += 1
-            guard backedOffUntil == nil, consecutiveMisses >= failuresBeforeBackingOff else {
+            if duringFirstContact {
+                missRunStartedDuringFirstContact = true
+            }
+
+            // How many misses in a row it takes to conclude the responder
+            // cannot answer at all. Deliberately far higher during first
+            // contact, where being busy and being unable are indistinguishable.
+            let threshold = duringFirstContact
+                ? failuresBeforeBackingOffDuringGrace
+                : failuresBeforeBackingOff
+            guard backedOffUntil == nil, consecutiveMisses >= threshold else {
                 return false
             }
             backedOffUntil = now().addingTimeInterval(backOffInterval)
@@ -117,7 +161,21 @@ final class MTPThumbnailPolicy: @unchecked Sendable {
         guard now() >= backedOffUntil else { return false }
         self.backedOffUntil = nil
         consecutiveMisses = 0
+        missRunStartedDuringFirstContact = false
         return true
+    }
+
+    private func markAskedLocked() {
+        guard firstAskedAt == nil else { return }
+        firstAskedAt = now()
+    }
+
+    /// Whether the device is still within first contact, where a run of misses
+    /// says nothing: a phone that is merely busy looks exactly like one that
+    /// cannot answer, and only time tells them apart.
+    private func isFirstContactLocked() -> Bool {
+        guard let firstAskedAt else { return true }
+        return now() < firstAskedAt.addingTimeInterval(graceInterval)
     }
 
     private func rememberMissLocked(_ id: MTPItemID) {

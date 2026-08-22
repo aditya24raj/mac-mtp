@@ -255,35 +255,76 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         // full folder listing per item without a preview — measured as eight
         // consecutive re-reads of one folder, which on a large folder is
         // seconds of the USB queue that Finder is waiting on for thumbnails.
-        var data = try await readThumbnail(for: id)
-        if data == nil,
+        var read = try await readThumbnail(for: id)
+        if read.isMiss,
            let parent = id.parent,
            let age = listings.age(of: parent),
            age >= Self.listingFreshnessWindow {
             listings.remove(parent)
-            data = try await readThumbnail(for: id)
+            read = try await readThumbnail(for: id)
         }
 
-        if data == nil {
-            // Named because a miss is ambiguous: libmtp answers the same way
-            // for an object that has no embedded preview and for a request that
-            // failed. Which one this is decides whether a generic icon is
-            // correct, and the only way to tell them apart from outside is
-            // whether the same items miss every time.
-            Self.logger.info("No preview returned for \(id.rawValue, privacy: .public)")
+        switch read {
+        case .preview(let data):
+            thumbnailPolicy.recordPreview()
+            return data
+
+        case .notAsked(let reason):
+            // Nothing reached the responder, so this says nothing about whether
+            // it can answer. Counting it is what let a lookup that failed
+            // locally — no USB traffic at all — stand as evidence that the
+            // device was broken.
+            Self.logger.info(
+                "No preview for \(id.rawValue, privacy: .public): \(reason, privacy: .public). Not counted against the device."
+            )
+            return nil
+
+        case .deviceReturnedNothing(let code, let detail):
+            // Carries the responder's own answer because a miss used to be
+            // ambiguous: an object with no embedded preview and a request that
+            // failed both arrived here as nil, and the error that would have
+            // told them apart was cleared without ever being read.
+            let reported = detail ?? "no error reported"
+            Self.logger.info(
+                "Device returned no preview for \(id.rawValue, privacy: .public) (LIBMTP_Get_Thumbnail = \(code, privacy: .public)): \(reported, privacy: .public)"
+            )
             // Some responders do not implement GetThumb at all. Stop paying a
             // USB round trip per item once that is clear.
             if thumbnailPolicy.recordMiss(for: requestedItem) {
-                Self.logger.notice("Device does not provide MTP thumbnails; backing off thumbnail requests")
+                // At notice level, and carrying the last answer, because this is
+                // the line that survives: the per-item detail above is info and
+                // ages out of the buffer long before anyone goes looking for why
+                // previews stopped.
+                Self.logger.notice(
+                    "Device does not provide MTP thumbnails; backing off thumbnail requests. Last answer, for \(id.rawValue, privacy: .public) (LIBMTP_Get_Thumbnail = \(code, privacy: .public)): \(reported, privacy: .public)"
+                )
             }
-        } else {
-            thumbnailPolicy.recordPreview()
+            return nil
         }
-        return data
     }
 
-    private func readThumbnail(for id: MTPItemID) async throws -> Data? {
-        guard let handle = try await resolveHandle(for: id) else { return nil }
+    /// The outcome of one attempt to read a preview.
+    ///
+    /// Kept apart because only one of these is evidence about the device.
+    /// Collapsing them all into `nil` is what allowed a handle that could not be
+    /// resolved locally to count towards backing the device off.
+    private enum ThumbnailRead: Sendable {
+        case preview(Data)
+        /// The device was asked and gave back no image.
+        case deviceReturnedNothing(code: Int32, detail: String?)
+        /// The request never reached the device.
+        case notAsked(reason: String)
+
+        var isMiss: Bool {
+            if case .preview = self { return false }
+            return true
+        }
+    }
+
+    private func readThumbnail(for id: MTPItemID) async throws -> ThumbnailRead {
+        guard let handle = try await resolveHandle(for: id) else {
+            return .notAsked(reason: "no handle for it in its parent's listing")
+        }
         // The one call in this file that yields. Finder asks for previews a
         // screenful at a time, so this is the only operation that ever forms a
         // backlog long enough to hold up a folder someone just opened. The
@@ -296,14 +337,17 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
             let result = LIBMTP_Get_Thumbnail(device, handle, &pointer, &size)
             guard result == 0, let pointer, size > 0 else {
                 // A device without an embedded thumbnail for this object is
-                // normal, not a session failure. Returning nil rather than
-                // throwing keeps the MTP session open.
-                LIBMTP_Clear_Errorstack(device)
+                // normal, not a session failure, so this reports rather than
+                // throws and the MTP session stays open. The errorstack is read
+                // out before it is cleared, though: it is the only thing that
+                // separates "nothing to give" from "the request failed", and
+                // discarding it unread is what made this undiagnosable.
+                let detail = Self.errorDetail(from: device)
                 if let pointer { free(pointer) }
-                return Data?.none
+                return ThumbnailRead.deviceReturnedNothing(code: result, detail: detail)
             }
             defer { free(pointer) }
-            return Data(bytes: pointer, count: Int(size))
+            return ThumbnailRead.preview(Data(bytes: pointer, count: Int(size)))
         }
     }
 

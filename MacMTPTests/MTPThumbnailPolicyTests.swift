@@ -52,7 +52,17 @@ final class MTPThumbnailPolicyTests: XCTestCase {
     }
 
     func testMissesOnMediaStillBackOffADeviceThatCannotAnswer() {
-        let policy = MTPThumbnailPolicy(failuresBeforeBackingOff: 8)
+        let clock = Clock()
+        let policy = MTPThumbnailPolicy(
+            failuresBeforeBackingOff: 8,
+            graceInterval: 30,
+            now: { clock.now }
+        )
+
+        // A responder is only worth diagnosing once first contact — where a run
+        // of misses means nothing — has passed.
+        XCTAssertEqual(policy.decision(for: file(named: "IMG_first.jpg")), .ask)
+        clock.advance(by: 31)
 
         for index in 0..<7 {
             let photo = file(named: "IMG_000\(index).jpg")
@@ -89,9 +99,13 @@ final class MTPThumbnailPolicyTests: XCTestCase {
         let clock = Clock()
         let policy = MTPThumbnailPolicy(
             failuresBeforeBackingOff: 2,
+            graceInterval: 30,
             backOffInterval: 60,
             now: { clock.now }
         )
+
+        XCTAssertEqual(policy.decision(for: file(named: "IMG_0000.jpg")), .ask)
+        clock.advance(by: 31)
 
         _ = policy.recordMiss(for: file(named: "IMG_0001.jpg"))
         _ = policy.recordMiss(for: file(named: "IMG_0002.jpg"))
@@ -102,6 +116,66 @@ final class MTPThumbnailPolicyTests: XCTestCase {
 
         clock.advance(by: 2)
         XCTAssertEqual(policy.decision(for: file(named: "IMG_0003.jpg")), .ask)
+    }
+
+    /// The reported failure: eight misses in the first seconds after connect —
+    /// a phone still waking, locked, or busy with the listing of the folder
+    /// just opened — turned every icon generic for the rest of the session.
+    /// Nothing had succeeded yet, so `hasProvidedPreview` could not help, and
+    /// each expiry re-armed on the next eight.
+    func testTheFirstBurstAfterConnectIsNotEvidenceAboutTheDevice() {
+        let clock = Clock()
+        let policy = MTPThumbnailPolicy(
+            failuresBeforeBackingOff: 8,
+            failuresBeforeBackingOffDuringGrace: 60,
+            graceInterval: 30,
+            now: { clock.now }
+        )
+
+        for index in 0..<40 {
+            let photo = file(named: "IMG_\(index).jpg")
+            XCTAssertEqual(policy.decision(for: photo), .ask)
+            XCTAssertFalse(
+                policy.recordMiss(for: photo),
+                "A run of misses during first contact must not disable previews"
+            )
+        }
+
+        XCTAssertEqual(policy.decision(for: file(named: "IMG_late.jpg")), .ask)
+
+        // The phone finishes waking and answers, which settles it for good.
+        policy.recordPreview()
+        clock.advance(by: 31)
+        for index in 0..<40 {
+            XCTAssertFalse(policy.recordMiss(for: file(named: "IMG_woken_\(index).jpg")))
+        }
+        XCTAssertEqual(policy.decision(for: file(named: "IMG_final.jpg")), .ask)
+    }
+
+    /// The grace window is a delay, not an exemption: a responder that truly
+    /// has no `GetThumb` must still stop costing a round trip per item.
+    func testADeviceThatKeepsMissingPastFirstContactStillBacksOff() {
+        let clock = Clock()
+        let policy = MTPThumbnailPolicy(
+            failuresBeforeBackingOff: 8,
+            failuresBeforeBackingOffDuringGrace: 60,
+            graceInterval: 30,
+            now: { clock.now }
+        )
+
+        for index in 0..<40 {
+            XCTAssertFalse(policy.recordMiss(for: file(named: "IMG_\(index).jpg")))
+        }
+
+        clock.advance(by: 31)
+        for index in 0..<7 {
+            XCTAssertFalse(policy.recordMiss(for: file(named: "IMG_late_\(index).jpg")))
+        }
+        XCTAssertTrue(
+            policy.recordMiss(for: file(named: "IMG_late_7.jpg")),
+            "Past first contact the ordinary threshold applies again"
+        )
+        XCTAssertEqual(policy.decision(for: file(named: "IMG_after.jpg")), .skip)
     }
 
     // MARK: - Fixtures
