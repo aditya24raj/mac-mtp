@@ -390,7 +390,7 @@ No Homebrew, autotools, or network access. libmtp and libusb are vendored as uni
 
 `Scripts/build-native-deps.sh` is the only supported way to regenerate them. It downloads the pinned upstream release tarballs, checks them against pinned SHA-256s, builds each library for arm64 and x86_64 against this project's deployment target, rewrites the install names to `@rpath`, and then verifies architecture, minimum OS, install name, dependency paths, and signature before writing anything to `Vendor/`. Both libraries also ship their license texts, in `Vendor/licenses/`.
 
-Our libmtp is not stock: the build adds `ptp_mtp_getobjectproplist_generic` to libmtp's export list, which upstream restricts to the `LIBMTP_*` API. `Native/CLibMTP/shim.h` calls it for the bulk property query, and Homebrew's static archive exposed it only because a static archive exposes everything. `Vendor/licenses/NOTICE.md` records the modification.
+Our libmtp is not stock: the build adds `ptp_mtp_getobjectproplist_generic` to libmtp's export list, which upstream restricts to the `LIBMTP_*` API. `Native/CLibMTP/shim.h` calls it for the bulk property query, and Homebrew's static archive exposed it only because a static archive exposes everything. `Vendor/licenses/NOTICE.txt` records the modification, and the app shows it under the Acknowledgements menu item.
 
 The app embeds both dylibs in `Contents/Frameworks`, signed with the development team on copy. The extension loads that same copy through its `LD_RUNPATH_SEARCH_PATHS`, so nothing is duplicated inside the `.appex`, and library validation accepts them under the hardened runtime.
 
