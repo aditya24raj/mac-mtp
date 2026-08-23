@@ -12,6 +12,8 @@
 		BA0000000000000000000003 /* DomainController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000003 /* DomainController.swift */; };
 		BA0000000000000000000008 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000008 /* AppDelegate.swift */; };
 		BA0000000000000000000004 /* FileProvider.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000001 /* FileProvider.framework */; };
+		BV0000000000000000000001 /* libmtp.9.dylib in Embed Libraries */ = {isa = PBXBuildFile; fileRef = V10000000000000000000001 /* libmtp.9.dylib */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		BV0000000000000000000002 /* libusb-1.0.0.dylib in Embed Libraries */ = {isa = PBXBuildFile; fileRef = V10000000000000000000002 /* libusb-1.0.0.dylib */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		BA0000000000000000000005 /* MacMTPFileProvider.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = P10000000000000000000002 /* MacMTPFileProvider.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		BA0000000000000000000006 /* LibMTPDeviceDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000005 /* LibMTPDeviceDiscovery.swift */; };
 		BA0000000000000000000007 /* MTPDeviceDiscoveryController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000006 /* MTPDeviceDiscoveryController.swift */; };
@@ -101,6 +103,18 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
+		CP1000000000000000000002 /* Embed Libraries */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				BV0000000000000000000001 /* libmtp.9.dylib in Embed Libraries */,
+				BV0000000000000000000002 /* libusb-1.0.0.dylib in Embed Libraries */,
+			);
+			name = "Embed Libraries";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		CP1000000000000000000001 /* Embed App Extensions */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
@@ -152,6 +166,8 @@
 		E10000000000000000000013 /* MTPBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPBackend.swift; sourceTree = "<group>"; };
 		E10000000000000000000014 /* FakeMTPBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeMTPBackend.swift; sourceTree = "<group>"; };
 		E10000000000000000000015 /* LibMTPBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibMTPBackend.swift; sourceTree = "<group>"; };
+		V10000000000000000000001 /* libmtp.9.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libmtp.9.dylib; path = Vendor/lib/libmtp.9.dylib; sourceTree = SOURCE_ROOT; };
+		V10000000000000000000002 /* libusb-1.0.0.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = "libusb-1.0.0.dylib"; path = "Vendor/lib/libusb-1.0.0.dylib"; sourceTree = SOURCE_ROOT; };
 		F10000000000000000000001 /* FileProvider.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = FileProvider.framework; path = System/Library/Frameworks/FileProvider.framework; sourceTree = SDKROOT; };
 		F10000000000000000000002 /* UniformTypeIdentifiers.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UniformTypeIdentifiers.framework; path = System/Library/Frameworks/UniformTypeIdentifiers.framework; sourceTree = SDKROOT; };
 		F10000000000000000000003 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
@@ -326,6 +342,8 @@
 				F10000000000000000000003 /* CoreGraphics.framework */,
 				F10000000000000000000004 /* ImageIO.framework */,
 				F10000000000000000000005 /* XCTest.framework */,
+				V10000000000000000000001 /* libmtp.9.dylib */,
+				V10000000000000000000002 /* libusb-1.0.0.dylib */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -361,6 +379,7 @@
 				SP1000000000000000000001 /* Sources */,
 				FP1000000000000000000001 /* Frameworks */,
 				RP1000000000000000000001 /* Resources */,
+				CP1000000000000000000002 /* Embed Libraries */,
 				CP1000000000000000000001 /* Embed App Extensions */,
 			);
 			buildRules = (

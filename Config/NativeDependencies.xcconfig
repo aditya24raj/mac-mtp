@@ -1,9 +1,11 @@
-// Phase 2C uses Homebrew's arm64 static libraries for local development.
-// Override HOMEBREW_PREFIX if Homebrew is installed elsewhere.
-HOMEBREW_PREFIX = /opt/homebrew
-LIBMTP_ROOT = $(HOMEBREW_PREFIX)/opt/libmtp
-LIBUSB_ROOT = $(HOMEBREW_PREFIX)/opt/libusb
+// libmtp and libusb are vendored in Vendor/, built by Scripts/build-native-deps.sh
+// as universal dylibs against this project's deployment target. They are LGPL,
+// so they ship as dylibs the user can replace rather than as static archives.
+// The app embeds them in Contents/Frameworks; the extension loads that same copy
+// through its LD_RUNPATH_SEARCH_PATHS.
+VENDOR_ROOT = $(SRCROOT)/Vendor
 
 SWIFT_INCLUDE_PATHS = $(inherited) $(SRCROOT)/Native
-HEADER_SEARCH_PATHS = $(inherited) $(LIBMTP_ROOT)/include $(LIBUSB_ROOT)/include/libusb-1.0
-OTHER_LDFLAGS = $(inherited) $(LIBMTP_ROOT)/lib/libmtp.a $(LIBUSB_ROOT)/lib/libusb-1.0.a -liconv -framework IOKit -framework Security
+HEADER_SEARCH_PATHS = $(inherited) $(VENDOR_ROOT)/include $(VENDOR_ROOT)/include/libusb-1.0
+LIBRARY_SEARCH_PATHS = $(inherited) $(VENDOR_ROOT)/lib
+OTHER_LDFLAGS = $(inherited) -lmtp -lusb-1.0

@@ -18,7 +18,7 @@ Pixel 6a                           dynamic domain display name
 
 ## Project structure
 
-- `Native/CLibMTP` exposes Homebrew's libmtp C headers to Swift through a small Clang module, plus the version-pinned bulk-property shim and a standalone harness that exercises the shim against a stubbed property query.
+- `Native/CLibMTP` exposes the vendored libmtp C headers to Swift through a small Clang module, plus the version-pinned bulk-property shim and a standalone harness that exercises the shim against a stubbed property query.
 - `MacMTPApp/LibMTPDeviceDiscovery.swift` performs serialized, off-main-thread device discovery and copies all C-owned metadata into immutable Swift values before closing the MTP session.
 - `Shared/MTPDeviceDescriptor.swift` models real device/storage discovery output and derives a deterministic, privacy-preserving identity from the serial number, with USB location as the fallback.
 - `Shared/MTPDeviceRegistry.swift` stores ready-device descriptors and browse metadata locations in the shared App Group so the separately launched extension can resolve a domain back to its USB device.
@@ -386,13 +386,13 @@ place a blocking C transfer can observe cancellation.
 - macOS 14 or newer
 - Xcode 16 or newer (the project is tested with Xcode 26.6), not only Command Line Tools
 - An Apple Development team/certificate able to provision an App Group
-- Homebrew `libmtp` and `libusb` for the current native discovery and File Provider backend:
+No Homebrew, autotools, or network access. libmtp and libusb are vendored as universal dylibs in `Vendor/`, checked in and linked through `Config/NativeDependencies.xcconfig`.
 
-```sh
-brew install libmtp libusb
-```
+`Scripts/build-native-deps.sh` is the only supported way to regenerate them. It downloads the pinned upstream release tarballs, checks them against pinned SHA-256s, builds each library for arm64 and x86_64 against this project's deployment target, rewrites the install names to `@rpath`, and then verifies architecture, minimum OS, install name, dependency paths, and signature before writing anything to `Vendor/`. Both libraries also ship their license texts, in `Vendor/licenses/`.
 
-`Config/NativeDependencies.xcconfig` defaults to Apple Silicon Homebrew at `/opt/homebrew`. Override `HOMEBREW_PREFIX` as a build setting if Homebrew is installed elsewhere. The current Homebrew static libraries are a local-development dependency: before distributing the app, build universal libraries with the project's macOS deployment target and complete the LGPL notices/relinking compliance work.
+Our libmtp is not stock: the build adds `ptp_mtp_getobjectproplist_generic` to libmtp's export list, which upstream restricts to the `LIBMTP_*` API. `Native/CLibMTP/shim.h` calls it for the bulk property query, and Homebrew's static archive exposed it only because a static archive exposes everything. `Vendor/licenses/NOTICE.md` records the modification.
+
+The app embeds both dylibs in `Contents/Frameworks`, signed with the development team on copy. The extension loads that same copy through its `LD_RUNPATH_SEARCH_PATHS`, so nothing is duplicated inside the `.appex`, and library validation accepts them under the hardened runtime.
 
 Select the same team for the `MacMTP` and `MacMTPFileProvider` targets in Signing & Capabilities. Alternatively, set the values in `Config/Signing.xcconfig`:
 
@@ -460,7 +460,7 @@ The bulk-property shim cannot run inside that bundle because it needs libmtp and
 
 ```sh
 clang -fsanitize=address -g -O1 -Wall \
-  -INative/CLibMTP -I/opt/homebrew/include -I/opt/homebrew/include/libusb-1.0 \
+  -INative/CLibMTP -IVendor/include -IVendor/include/libusb-1.0 \
   Native/CLibMTP/Tests/shim_harness.c -o /tmp/shim_harness && /tmp/shim_harness
 ```
 
@@ -474,10 +474,9 @@ MTP session whenever a domain is mounted.
 
 ```sh
 clang -g -O1 -Wall \
-  -I/opt/homebrew/opt/libmtp/include -I/opt/homebrew/opt/libusb/include/libusb-1.0 \
+  -IVendor/include -IVendor/include/libusb-1.0 \
   Native/CLibMTP/Tests/event_harness.c \
-  /opt/homebrew/opt/libmtp/lib/libmtp.a /opt/homebrew/opt/libusb/lib/libusb-1.0.a \
-  -liconv -framework IOKit -framework Security -framework CoreFoundation \
+  -LVendor/lib -lmtp -lusb-1.0 -Wl,-rpath,"$PWD/Vendor/lib" \
   -o /tmp/event_harness
 /tmp/event_harness --folder DCIM/Camera --seconds 120
 ```
@@ -861,8 +860,6 @@ The shim's own bookkeeping was quadratic and had not needed to be: every propert
 A consequence is that browsed folder contents enter the working set, where previously only storage roots did. That bound exists because publishing everything at connect made fileproviderd ingest tens of thousands of records ahead of interactive requests; streaming 250 at a time after a folder has already painted is a different cost, but it is a departure from that policy rather than an exception the policy anticipated.
 
 An isolated 146-item folder shows the same split — 426 ms of MTP work against 2.2 seconds of replication. That replication cost is repaid on every reconnect because disconnecting removes the domain; keeping domains registered would avoid it at the price of phones lingering in Finder and replicas accumulating per device. Metadata is learned as folders are browsed. Folders use a version-pinned libmtp bulk-property shim; an incompatible device or libmtp falls back to serialized per-object metadata and can therefore remain slow. Disconnecting a phone removes its domain and local File Provider replica, while reconnecting recreates the same stable domain identity. Domain cleanup requires the app process to remain running; closing its window is supported, but explicitly quitting the app also stops USB monitoring. File Provider domains intentionally outlive their containing app, so stopping from Xcode alone does not remove an already registered real-device Location.
-
-Before distribution, replace the local Homebrew archives with universal dependencies built for the supported deployment target and complete dependency licensing/notice work.
 
 MTP allows one session per device and a libmtp device handle is not thread-safe, so every operation for a domain is serialized on a single queue. A large download therefore delays metadata requests queued behind it; cancelling a copy aborts the transfer promptly and a request cancelled while still queued releases its turn without touching USB, but an in-flight transfer cannot run concurrently with an interactive lookup. Where a download's progress is actually visible is covered above, since Finder's copy sheet does not show it.
 
