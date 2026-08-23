@@ -66,6 +66,9 @@
 		BT0000000000000000000032 /* MTPThumbnailPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000032 /* MTPThumbnailPolicyTests.swift */; };
 		BE0000000000000000000040 /* MTPUSBScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000040 /* MTPUSBScheduler.swift */; };
 		BT0000000000000000000041 /* MTPUSBScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000040 /* MTPUSBScheduler.swift */; };
+		BE0000000000000000000050 /* MTPDeviceEvents.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000050 /* MTPDeviceEvents.swift */; };
+		BT0000000000000000000050 /* MTPDeviceEvents.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000050 /* MTPDeviceEvents.swift */; };
+		BT0000000000000000000051 /* MTPDeviceEventsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000051 /* MTPDeviceEventsTests.swift */; };
 		BT0000000000000000000042 /* FirstPaintTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000042 /* FirstPaintTests.swift */; };
 		BT0000000000000000000004 /* MTPBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000013 /* MTPBackend.swift */; };
 		BT0000000000000000000005 /* FakeMTPBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000014 /* FakeMTPBackend.swift */; };
@@ -143,6 +146,8 @@
 		E10000000000000000000030 /* MTPThumbnailPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPThumbnailPolicy.swift; sourceTree = "<group>"; };
 		E10000000000000000000032 /* MTPThumbnailPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPThumbnailPolicyTests.swift; sourceTree = "<group>"; };
 		E10000000000000000000040 /* MTPUSBScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPUSBScheduler.swift; sourceTree = "<group>"; };
+		E10000000000000000000050 /* MTPDeviceEvents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceEvents.swift; sourceTree = "<group>"; };
+		E10000000000000000000051 /* MTPDeviceEventsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceEventsTests.swift; sourceTree = "<group>"; };
 		E10000000000000000000042 /* FirstPaintTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstPaintTests.swift; sourceTree = "<group>"; };
 		E10000000000000000000013 /* MTPBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPBackend.swift; sourceTree = "<group>"; };
 		E10000000000000000000014 /* FakeMTPBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeMTPBackend.swift; sourceTree = "<group>"; };
@@ -280,6 +285,7 @@
 				E10000000000000000000014 /* FakeMTPBackend.swift */,
 				E10000000000000000000015 /* LibMTPBackend.swift */,
 				E10000000000000000000040 /* MTPUSBScheduler.swift */,
+				E10000000000000000000050 /* MTPDeviceEvents.swift */,
 			);
 			path = MTP;
 			sourceTree = "<group>";
@@ -291,6 +297,7 @@
 				T10000000000000000000002 /* FileProviderAdapterTests.swift */,
 				E10000000000000000000042 /* FirstPaintTests.swift */,
 				E10000000000000000000032 /* MTPThumbnailPolicyTests.swift */,
+				E10000000000000000000051 /* MTPDeviceEventsTests.swift */,
 				T10000000000000000000003 /* MTPDeviceDescriptorTests.swift */,
 				T10000000000000000000004 /* MTPMetadataCacheTests.swift */,
 				T10000000000000000000005 /* TransferActivityTests.swift */,
@@ -513,6 +520,7 @@
 				BE0000000000000000000015 /* MTPMetadataCache.swift in Sources */,
 				BE0000000000000000000030 /* MTPThumbnailPolicy.swift in Sources */,
 				BE0000000000000000000040 /* MTPUSBScheduler.swift in Sources */,
+				BE0000000000000000000050 /* MTPDeviceEvents.swift in Sources */,
 				BE0000000000000000000008 /* MTPBackend.swift in Sources */,
 				BE0000000000000000000009 /* FakeMTPBackend.swift in Sources */,
 				BE0000000000000000000014 /* LibMTPBackend.swift in Sources */,
@@ -550,6 +558,8 @@
 				BT0000000000000000000031 /* MTPThumbnailPolicy.swift in Sources */,
 				BT0000000000000000000032 /* MTPThumbnailPolicyTests.swift in Sources */,
 				BT0000000000000000000041 /* MTPUSBScheduler.swift in Sources */,
+				BT0000000000000000000050 /* MTPDeviceEvents.swift in Sources */,
+				BT0000000000000000000051 /* MTPDeviceEventsTests.swift in Sources */,
 				BT0000000000000000000042 /* FirstPaintTests.swift in Sources */,
 				BT0000000000000000000004 /* MTPBackend.swift in Sources */,
 				BT0000000000000000000005 /* FakeMTPBackend.swift in Sources */,

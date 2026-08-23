@@ -44,6 +44,56 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
     /// the same folders over and over for that reason; a minute is the same
     /// trade priced for what it now buys.
     private static let listingFreshnessWindow: TimeInterval = 60
+    /// How often the device's own events are collected.
+    ///
+    /// Pure detection latency: the poll submits no USB traffic, it only lets
+    /// libusb hand over an interrupt transfer that has already completed, and
+    /// it costs about a millisecond of the lane. At one second it was adding up
+    /// to a second of delay to a photo appearing for no reason but the tick, so
+    /// it matches the standalone harness instead, which ran at this rate
+    /// against the same phone with nothing to show for it either way. Four
+    /// wake-ups a second on a lane that is idle whenever nobody is browsing.
+    private static let eventPollInterval: TimeInterval = 0.25
+    /// How long to wait before re-reading a folder whose device-driven re-read
+    /// found nothing.
+    ///
+    /// A new object is not enumerable the instant the device announces it.
+    /// Measured on a Pixel 6a, a capture sends `ObjectAdded` for the camera's
+    /// pending file, withdraws it, and adds the republished one two to six
+    /// seconds later; a folder read on the first of those reports nothing
+    /// changed, because the object it is about cannot be listed yet.
+    ///
+    /// A fixed settle window in front of every refresh was tried first and is
+    /// worth knowing about before anyone reaches for one again. Three seconds
+    /// measured 4.8 s from first event to the photo being reported when the
+    /// republish landed after the window and 8.9 s when it landed inside,
+    /// against 7.9 s for no window at all. One and a half seconds measured
+    /// 10.5 s — worse than either — because the window expired between the two
+    /// adds and the folder was read twice with the useless read first. The
+    /// window could not be tuned because what it had to outlast was the phone's
+    /// timing, which varies by a factor of three.
+    ///
+    /// So the wait moved behind the read instead of in front of it. The first
+    /// event refreshes immediately, and only a refresh that *found nothing*
+    /// waits. That way the case where the object is already enumerable pays no
+    /// wait at all, and the case where it is not pays the same wait as before.
+    ///
+    /// It is also a correctness fix rather than only a speed one. A change that
+    /// produces a single event — anything that is not a camera republishing its
+    /// own file — used to be lost outright if the object was not yet listable
+    /// when that one event arrived, because nothing was coming behind it to try
+    /// again.
+    private static let eventRetryDelay: TimeInterval = 3
+    /// The most additions attributed to folders one at a time before the batch
+    /// is treated as too large to itemise.
+    ///
+    /// Attribution asks the device where each new object went, one round trip
+    /// each, and it happens inside the same queue slot as the poll. A burst
+    /// would otherwise hold that slot for as long as it took to itemise, ahead
+    /// of the previews sharing the lane. Past this it is both cheaper and more
+    /// useful to re-read every cached folder, which is what a burst means
+    /// anyway.
+    private static let maximumAttributedAdditions = 32
 
     private let cache: MTPMetadataCache
     private let listings = MTPDirectoryListingCache()
@@ -52,10 +102,26 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
     private let thumbnailPolicy = MTPThumbnailPolicy()
     private let session: LibMTPDeviceSession
     private let storageIDs: Set<UInt32>
+    private let storageRoots: [UInt32: MTPItemID]
+    private let eventReader: LibMTPEventReader
+    private let eventPumpQueue = DispatchQueue(
+        label: "dev.macmtp.prototype.device-events"
+    )
+    private let eventLock = NSLock()
+    private let retryPolicy = MTPRefreshRetryPolicy()
+    private var changeHandler: (@Sendable (Set<MTPItemID>) -> Void)?
+    private var eventPump: DispatchSourceTimer?
+    private var isPollingEvents = false
+    private var pollCount = 0
 
     init(device: MTPDeviceDescriptor, metadataSnapshotURL: URL) {
         session = LibMTPDeviceSession(device: device)
         storageIDs = Set(device.storages.map(\.id))
+        storageRoots = Dictionary(
+            device.storages.map { ($0.id, MTPItemID(storageID: $0.id)) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        eventReader = LibMTPEventReaderRegistry.shared.reader(for: device.stableID)
         cache = MTPMetadataCache(
             rootItems: device.storages.map {
                 MTPItem(
@@ -76,9 +142,351 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
     }
 
     func invalidate() {
+        eventLock.withLock {
+            eventPump?.cancel()
+            eventPump = nil
+            changeHandler = nil
+        }
+        retryPolicy.removeAll()
+        // The event reader is deliberately left alone: it belongs to the
+        // device handle rather than to this instance, and another instance in
+        // this process may already be using it.
         // Only in-memory browse state is dropped. The MTP handle stays open for
         // the life of the process; see MTPDeviceHandleRegistry.
         listings.removeAll()
+    }
+
+    // MARK: - Changes the device makes itself
+
+    func observeChanges(_ handler: @escaping @Sendable (Set<MTPItemID>) -> Void) {
+        let shouldStart: Bool = eventLock.withLock {
+            changeHandler = handler
+            guard eventPump == nil else { return false }
+            let timer = DispatchSource.makeTimerSource(queue: eventPumpQueue)
+            timer.schedule(
+                deadline: .now() + Self.eventPollInterval,
+                repeating: Self.eventPollInterval
+            )
+            timer.setEventHandler { [weak self] in
+                guard let self else { return }
+                Task { await self.collectDeviceEvents() }
+            }
+            eventPump = timer
+            return true
+        }
+        guard shouldStart else { return }
+        eventLock.withLock { eventPump }?.resume()
+        Self.logger.info("Listening for device events every \(Self.eventPollInterval, privacy: .public) s")
+    }
+
+    /// Collects whatever the device has said since the last tick.
+    ///
+    /// A tick that finds the queue busy — behind a download, most likely — is
+    /// skipped rather than queued. Ticks are identical, so a backlog of them
+    /// would only ask the same question repeatedly once the queue drained.
+    private func collectDeviceEvents() async {
+        let shouldRun: Bool = eventLock.withLock {
+            guard !isPollingEvents, changeHandler != nil else { return false }
+            isPollingEvents = true
+            return true
+        }
+        guard shouldRun else { return }
+        defer { eventLock.withLock { isPollingEvents = false } }
+
+        do {
+            // One hop rather than two: a second `perform` would wait for
+            // whatever is in flight all over again, and with a folder re-read
+            // in front of it that is seconds, paid twice, for one tick.
+            //
+            // Deferrable, and that was tested rather than assumed. A capture's
+            // two `ObjectAdded` events are 2.0 s apart measured by a standalone
+            // harness and 6.0 s apart as seen from here, which looked like this
+            // poll waiting behind the previews and re-reads that share its
+            // lane. Moving it to the interactive lane changed neither number:
+            // 5.98 s against 6.0 s, and 4.8 s from first event to the photo
+            // being reported either way. The gap is the phone's — most likely
+            // its own media processing under the load of serving a folder — so
+            // the interactive lane bought nothing and this stays where work
+            // nobody is waiting on belongs.
+            // Which handles a cached listing can already name. Gathered out
+            // here so the block below can tell, without a lock, whether an
+            // added object needs the device walked for its parent.
+            let knownFolderHandles = Set(
+                listings.handleSnapshots().flatMap(\.handlesByName.values)
+            )
+            let storageRoots = self.storageRoots
+            let collected = try await session.perform(lane: .deferrable) {
+                [eventReader] device -> CollectedEvents in
+                eventReader.arm(device)
+                eventReader.pump()
+                let batch = eventReader.drain()
+                guard !batch.isEmpty else {
+                    return CollectedEvents(batch: batch, added: [], tooMany: false)
+                }
+                let handles: [UInt32] = batch.events.compactMap {
+                    if case .objectAdded(let handle) = $0 { handle } else { nil }
+                }
+                guard handles.count <= Self.maximumAttributedAdditions else {
+                    return CollectedEvents(batch: batch, added: [], tooMany: true)
+                }
+                return CollectedEvents(
+                    batch: batch,
+                    added: Self.metadata(
+                        for: handles,
+                        on: device,
+                        knownFolderHandles: knownFolderHandles,
+                        storageRoots: storageRoots
+                    ),
+                    tooMany: false
+                )
+            }
+            if !collected.batch.isEmpty {
+                accumulate(collected)
+            }
+            reportHealthPeriodically()
+        } catch {
+            // Nothing is waiting on this and the next tick asks again, so a
+            // failure here is not worth more than a line.
+            Self.logger.debug(
+                "Could not collect device events: \(error.localizedDescription, privacy: .public)"
+            )
+        }
+    }
+
+    /// Turns a batch of events into the folders they invalidate and holds them
+    /// until the device stops talking.
+    /// One tick's worth of events, already attributed against the device.
+    private struct CollectedEvents: Sendable {
+        let batch: MTPDeviceEventQueue.Batch
+        /// Where the device says each new object went. Empty when there was
+        /// nothing to attribute, or when there was too much.
+        let added: [MTPAddedObject]
+        /// More additions than are worth asking about one at a time.
+        let tooMany: Bool
+
+        /// Whether the individual handles can still be trusted to describe the
+        /// whole change.
+        var isItemised: Bool { !batch.overflowed && !tooMany }
+    }
+
+    private func accumulate(_ collected: CollectedEvents) {
+        let batch = collected.batch
+        var removed: [UInt32] = []
+        var storageChanged = false
+        for event in batch.events {
+            switch event {
+            case .objectRemoved(let handle):
+                removed.append(handle)
+            case .storageChanged:
+                storageChanged = true
+            case .objectAdded:
+                // Already attributed on the device, in `collected.added`: a new
+                // object is in no listing, so only the device can say where it
+                // went. One added and withdrawn again before we looked — which
+                // is what a camera's pending file becomes — simply does not
+                // resolve, and is dropped rather than guessed at.
+                break
+            }
+        }
+
+        // Logged in full because what a responder actually sends is the thing
+        // this feature is built on, and it is not documented anywhere: the only
+        // way to know why a folder was re-read is to see what the phone said.
+        let described = batch.events.map(Self.describe).joined(separator: ", ")
+        Self.logger.info(
+            "Device sent \(batch.events.count, privacy: .public) event(s): \(described, privacy: .public)"
+        )
+
+        let snapshots = listings.handleSnapshots()
+        var folders: Set<MTPItemID>
+
+        if collected.isItemised {
+            folders = MTPEventFolderResolution.foldersToRefresh(
+                added: collected.added,
+                removed: removed,
+                storageChanged: storageChanged,
+                snapshots: snapshots,
+                storageRoots: storageRoots
+            )
+        } else {
+            // Too many changes to attribute one by one, so every folder that
+            // has been read is suspect. This is the case where somebody dropped
+            // a pile of files onto the phone from elsewhere.
+            folders = Set(snapshots.map(\.folder))
+            Self.logger.notice(
+                "Too many device events to attribute; re-reading \(folders.count, privacy: .public) cached folder(s)"
+            )
+        }
+
+        guard !folders.isEmpty else { return }
+        announce(folders, reason: "Device changed")
+    }
+
+    /// Marks folders stale and tells whoever is listening to re-read them.
+    ///
+    /// Every report renews the folder's retry budget and bumps its generation,
+    /// which is what stops a retry scheduled by an earlier read from firing
+    /// once a newer event has already asked for the same folder.
+    private func announce(
+        _ folders: Set<MTPItemID>,
+        reason: String,
+        allowsRetry: Bool = true
+    ) {
+        for folder in folders {
+            listings.markStale(folder)
+        }
+        retryPolicy.report(folders, allowsRetry: allowsRetry)
+        let handler = eventLock.withLock { changeHandler }
+        let names = folders.map(\.rawValue).sorted().joined(separator: ", ")
+        Self.logger.info(
+            "\(reason, privacy: .public) \(folders.count, privacy: .public) folder(s): \(names, privacy: .public)"
+        )
+        handler?(folders)
+    }
+
+    /// Records what a device-driven re-read found, and gives the folder one
+    /// more try when it found nothing.
+    ///
+    /// Called from `refreshListing`, which is the only place that knows the
+    /// answer. A read that found something needs nothing further; a read that
+    /// found nothing was almost certainly too early, since the device does not
+    /// invent events.
+    private func noteRefreshOutcome(of folder: MTPItemID, foundChanges: Bool) {
+        guard let retryGeneration = retryPolicy.outcome(
+            of: folder,
+            foundChanges: foundChanges
+        ) else { return }
+        eventPumpQueue.asyncAfter(deadline: .now() + Self.eventRetryDelay) {
+            [weak self] in
+            self?.retryRefresh(of: folder, ifGenerationIs: retryGeneration)
+        }
+    }
+
+    private func retryRefresh(of folder: MTPItemID, ifGenerationIs generation: Int) {
+        let isCurrent = retryPolicy.isCurrent(folder, generation: generation)
+        // Overtaken: a newer event has already asked for this folder, and its
+        // read is either running or done. Retrying would be a third read of a
+        // folder that has had two.
+        guard isCurrent else { return }
+        // `allowsRetry: false` is what terminates this. A retry that also finds
+        // nothing must stop: renewing the budget here would re-read the folder
+        // every few seconds for as long as the phone stayed plugged in, since
+        // an empty read is exactly the condition that schedules a retry.
+        announce(
+            [folder],
+            reason: "Retrying after an empty re-read of",
+            allowsRetry: false
+        )
+    }
+
+    /// Says out loud, about once a minute, that the poll is alive and whether
+    /// a read is actually armed.
+    ///
+    /// Without this, a phone that is sending nothing and a channel that never
+    /// opened produce identical logs — precisely the confusion that cost an
+    /// afternoon: the extension was running, the MTP session was answering
+    /// folder listings in 123 ms, and the reason no photo appeared was not
+    /// visible anywhere.
+    private func reportHealthPeriodically() {
+        let shouldReport: Bool = eventLock.withLock {
+            pollCount += 1
+            return pollCount % Self.pollsPerHealthReport == 0
+        }
+        guard shouldReport else { return }
+        let health = eventReader.health
+        let polls = eventLock.withLock { pollCount }
+        Self.logger.info(
+            "Event poll alive: \(polls, privacy: .public) polls, armed=\(health.isArmed, privacy: .public), events=\(health.eventsSeen, privacy: .public), armFailures=\(health.armFailures, privacy: .public), lastArmResult=\(health.lastArmResult, privacy: .public)"
+        )
+    }
+
+    private static func describe(_ event: MTPDeviceEvent) -> String {
+        switch event {
+        case .objectAdded(let handle): "added \(handle)"
+        case .objectRemoved(let handle): "removed \(handle)"
+        case .storageChanged: "storage changed"
+        }
+    }
+
+    /// How far up a parent chain to walk before giving up. A storage root is
+    /// two or three levels above anything a camera writes; a longer chain than
+    /// this means the device is answering in a way this cannot make sense of.
+    private static let maximumParentWalk = 12
+    /// One health line a minute at the 250 ms poll rate.
+    private static let pollsPerHealthReport = 240
+
+    /// Asks the device where each new object went. Must run on the USB queue.
+    ///
+    /// When the parent handle is one a cached listing already knows, that is
+    /// the whole answer and nothing more is asked. When it is not — which is
+    /// every event after macOS restarts the extension under an open Finder
+    /// window — the device is asked to name the chain instead. It will, even
+    /// for a folder this session has never listed.
+    private static func metadata(
+        for handles: [UInt32],
+        on device: UnsafeMutablePointer<LIBMTP_mtpdevice_t>,
+        knownFolderHandles: Set<UInt32>,
+        storageRoots: [UInt32: MTPItemID]
+    ) -> [MTPAddedObject] {
+        handles.compactMap { handle -> MTPAddedObject? in
+            guard let file = LIBMTP_Get_Filemetadata(device, handle) else {
+                LIBMTP_Clear_Errorstack(device)
+                return nil
+            }
+            let parentHandle = file.pointee.parent_id
+            let storageID = file.pointee.storage_id
+            LIBMTP_destroy_file_t(file)
+
+            let isKnown = parentHandle == MTPEventFolderResolution.rootParentHandle
+                || knownFolderHandles.contains(parentHandle)
+            let parentPath: MTPItemID? = isKnown
+                ? nil
+                : path(
+                    ofFolder: parentHandle,
+                    storageID: storageID,
+                    on: device,
+                    storageRoots: storageRoots
+                )
+            return MTPAddedObject(
+                handle: handle,
+                parentHandle: parentHandle,
+                storageID: storageID,
+                parentPath: parentPath
+            )
+        }
+    }
+
+    /// Walks a folder handle up to its storage root, building its identifier
+    /// out of the names the device reports on the way.
+    private static func path(
+        ofFolder handle: UInt32,
+        storageID: UInt32,
+        on device: UnsafeMutablePointer<LIBMTP_mtpdevice_t>,
+        storageRoots: [UInt32: MTPItemID]
+    ) -> MTPItemID? {
+        guard let root = storageRoots[storageID] else { return nil }
+        var components: [String] = []
+        var current = handle
+        for _ in 0..<maximumParentWalk {
+            if current == MTPEventFolderResolution.rootParentHandle
+                || current == rootParentHandle {
+                return MTPItemID(
+                    storageID: storageID,
+                    components: root.components + components
+                )
+            }
+            guard let file = LIBMTP_Get_Filemetadata(device, current) else {
+                LIBMTP_Clear_Errorstack(device)
+                return nil
+            }
+            let name = file.pointee.filename.map { String(cString: $0) }
+            let parent = file.pointee.parent_id
+            LIBMTP_destroy_file_t(file)
+            guard let name, !name.isEmpty else { return nil }
+            components.insert(name, at: 0)
+            current = parent
+        }
+        return nil
     }
 
     func rootItems() async throws -> [MTPItem] {
@@ -127,7 +535,21 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
     }
 
     func refreshListing(of itemID: MTPItemID) async throws -> MTPListingChanges {
-        let previous = listings.listing(for: itemID)
+        // After a restart there is no in-memory listing, but the durable
+        // snapshot still describes what Finder was shown before this process
+        // existed — which is exactly what a diff needs. Without this fallback a
+        // device event that arrives before the folder has been re-enumerated
+        // reads the folder, has nothing to compare it against, and reports no
+        // change at all.
+        let previousItems: [MTPItem]
+        if let cached = listings.listing(for: itemID) {
+            previousItems = cached.items
+        } else {
+            previousItems = cache.allItems().filter { $0.parentID == itemID }
+        }
+        let previous = previousItems.isEmpty
+            ? nil
+            : MTPDirectoryListing(items: previousItems, handlesByName: [:])
         // Deferrable because nobody is waiting on it: this corrects a folder
         // already on screen, and must not delay a folder someone just opened.
         let fresh = try await listing(of: itemID, refresh: true, lane: .deferrable)
@@ -158,7 +580,12 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
             )
         }
 
-        return MTPListingChanges(changed: changed, removed: removed)
+        let changes = MTPListingChanges(changed: changed, removed: removed)
+        noteRefreshOutcome(
+            of: itemID,
+            foundChanges: !changes.changed.isEmpty || !changes.removed.isEmpty
+        )
+        return changes
     }
 
     func item(for id: MTPItemID) async throws -> MTPItem {
@@ -1320,6 +1747,22 @@ private struct MTPDirectoryListing: Sendable {
         Date().timeIntervalSince(readAt)
     }
 
+    /// This listing with its read time pushed out of every freshness window.
+    ///
+    /// Used when the device says the folder changed. The items stay, so a
+    /// window Finder is already showing keeps its contents and nothing blanks,
+    /// but the listing now reads as old — which is what makes the next
+    /// enumeration owe a re-read and makes that re-read actually touch USB
+    /// instead of being answered from inside the freshness window.
+    func backdated() -> MTPDirectoryListing {
+        MTPDirectoryListing(
+            items: items,
+            handlesByName: handlesByName,
+            readAt: .distantPast,
+            isComplete: isComplete
+        )
+    }
+
     /// This listing with one more item in it, keeping the read time so a
     /// created object does not make a stale listing look fresh.
     func inserting(_ item: MTPItem, handle: UInt32) -> MTPDirectoryListing {
@@ -1387,6 +1830,35 @@ private final class MTPDirectoryListingCache: @unchecked Sendable {
         lock.withLock {
             guard let existing = listingsByFolder[folder] else { return }
             listingsByFolder[folder] = existing.inserting(item, handle: handle)
+        }
+    }
+
+    /// Backdates a folder's listing so it is served but owes a re-read.
+    ///
+    /// Deliberately not `remove`. Dropping the listing would also drop the
+    /// handles it discovered, and a fill part-way through that folder reads its
+    /// batches out of exactly this snapshot — so removing it mid-fill would
+    /// re-read the device underneath a fill and renumber the offsets it is
+    /// working through.
+    func markStale(_ folder: MTPItemID) {
+        lock.withLock {
+            guard let existing = listingsByFolder[folder] else { return }
+            listingsByFolder[folder] = existing.backdated()
+        }
+    }
+
+    /// What every cached listing knows about handles, for resolving an event.
+    func handleSnapshots() -> [MTPFolderHandleSnapshot] {
+        lock.withLock {
+            listingsByFolder.map { folder, listing in
+                MTPFolderHandleSnapshot(
+                    folder: folder,
+                    handlesByName: listing.handlesByName,
+                    containerNames: Set(
+                        listing.items.filter(\.kind.isContainer).map(\.name)
+                    )
+                )
+            }
         }
     }
 
@@ -1565,5 +2037,173 @@ private final class MTPUSBExecutor: @unchecked Sendable {
         var isCancelled: Bool { lock.withLock { cancelled } }
 
         func cancel() { lock.withLock { cancelled = true } }
+    }
+}
+
+/// The C callback libmtp runs when an event transfer completes.
+///
+/// It runs on whichever thread is inside libusb's event loop at the time. That
+/// is usually this backend's pump, but a blocking bulk transfer pumps libusb
+/// too, so during a download it is the scheduler thread part-way through
+/// moving a file. It therefore records what arrived and returns, touching
+/// neither the device nor anything that could wait on the queue it is standing
+/// in.
+private func libMTPEventArrived(
+    _ result: Int32,
+    _ event: LIBMTP_event_t,
+    _ parameter: UInt32,
+    _ context: UnsafeMutableRawPointer?
+) {
+    guard let context else { return }
+    Unmanaged<LibMTPEventReader>.fromOpaque(context)
+        .takeUnretainedValue()
+        .record(result: result, event: event, parameter: parameter)
+}
+
+/// Keeps one event reader per device for the lifetime of the process.
+///
+/// This exists for the same reason `MTPDeviceHandleRegistry` does, and it is
+/// not optional. `LIBMTP_Read_Event_Async` takes a bare pointer and holds it
+/// until the transfer completes, and libmtp offers no way to cancel one that is
+/// outstanding. macOS builds more than one extension instance per process —
+/// observed here, two backends for the same device inside one PID — so a reader
+/// owned by a backend is a reader that can be deallocated while its transfer is
+/// still armed. The next instance's pump then completes that transfer into
+/// freed memory, which is a `SIGSEGV` in `objc_retain` inside the callback.
+///
+/// Readers are never removed. One per device for the life of the process is a
+/// few bytes, and it is what makes the pointer handed to libmtp permanently
+/// valid.
+private final class LibMTPEventReaderRegistry: @unchecked Sendable {
+    static let shared = LibMTPEventReaderRegistry()
+
+    private let lock = NSLock()
+    private var readersByDeviceID: [String: LibMTPEventReader] = [:]
+
+    private init() {}
+
+    func reader(for deviceID: String) -> LibMTPEventReader {
+        lock.withLock {
+            if let existing = readersByDeviceID[deviceID] {
+                return existing
+            }
+            let reader = LibMTPEventReader()
+            readersByDeviceID[deviceID] = reader
+            return reader
+        }
+    }
+}
+
+/// Reads the phone's own change notifications off the interrupt endpoint.
+///
+/// Measured on a Pixel 6a: a camera capture sends `ObjectAdded`, then
+/// `ObjectInfoChanged`, then `ObjectRemoved` and `ObjectAdded` again as the
+/// pending file is republished under a new handle. A phone charging over USB
+/// also sends a battery-level `DevicePropChanged` every half minute or so,
+/// which is dropped here rather than waking anything.
+///
+/// The async API is used rather than `LIBMTP_Read_Event`, which blocks until an
+/// event arrives and would hold the one serialized queue open indefinitely.
+/// `LIBMTP_Read_Event_Async` submits an interrupt transfer and returns, and the
+/// pump below collects it. Measured with a standalone harness against the same
+/// phone: `LIBMTP_Get_Children` returned in 2–4 ms with an event read in
+/// flight, against 4–19 ms warm without one, so an armed read costs the queue
+/// nothing.
+private final class LibMTPEventReader: @unchecked Sendable {
+    private let events = MTPDeviceEventQueue()
+    private let lock = NSLock()
+    private var isArmed = false
+    private var armFailures = 0
+    private var lastArmResult: Int32 = 0
+    private var eventsSeen = 0
+
+    /// Enough to tell an idle phone apart from a channel that never opened.
+    /// This feature fails silently by nature — no events looks exactly like no
+    /// changes — so the state behind the silence has to be reportable.
+    struct Health: Sendable {
+        let isArmed: Bool
+        let armFailures: Int
+        let lastArmResult: Int32
+        let eventsSeen: Int
+    }
+
+    var health: Health {
+        lock.withLock {
+            Health(
+                isArmed: isArmed,
+                armFailures: armFailures,
+                lastArmResult: lastArmResult,
+                eventsSeen: eventsSeen
+            )
+        }
+    }
+
+    /// Arms a read if none is outstanding. Must run on the USB queue.
+    func arm(_ device: UnsafeMutablePointer<LIBMTP_mtpdevice_t>) {
+        guard !lock.withLock({ isArmed }) else { return }
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        let result = LIBMTP_Read_Event_Async(device, libMTPEventArrived, context)
+        guard result == 0 else {
+            LIBMTP_Clear_Errorstack(device)
+            lock.withLock {
+                armFailures += 1
+                lastArmResult = result
+            }
+            return
+        }
+        lock.withLock {
+            isArmed = true
+            lastArmResult = 0
+        }
+    }
+
+    /// Lets libusb deliver anything that has completed.
+    ///
+    /// One millisecond rather than zero: a non-blocking poll depends on libusb
+    /// having already processed the transfer, and the cost of being wrong about
+    /// that is an event that waits for the next tick. One millisecond of a
+    /// second-long cycle is not worth reasoning about.
+    func pump() {
+        var timeout = timeval(tv_sec: 0, tv_usec: 1000)
+        var completed: Int32 = 0
+        _ = LIBMTP_Handle_Events_Timeout_Completed(&timeout, &completed)
+    }
+
+    func record(result: Int32, event: LIBMTP_event_t, parameter: UInt32) {
+        lock.withLock {
+            isArmed = false
+            eventsSeen += 1
+        }
+        guard result == 0, let translated = Self.translate(event, parameter: parameter) else {
+            return
+        }
+        events.append(translated)
+    }
+
+    func drain() -> MTPDeviceEventQueue.Batch {
+        events.drain()
+    }
+
+    func removeAll() {
+        events.removeAll()
+    }
+
+    private static func translate(
+        _ event: LIBMTP_event_t,
+        parameter: UInt32
+    ) -> MTPDeviceEvent? {
+        switch event {
+        case LIBMTP_EVENT_OBJECT_ADDED:
+            return .objectAdded(handle: parameter)
+        case LIBMTP_EVENT_OBJECT_REMOVED:
+            return .objectRemoved(handle: parameter)
+        case LIBMTP_EVENT_STORE_ADDED, LIBMTP_EVENT_STORE_REMOVED:
+            return .storageChanged
+        default:
+            // Includes LIBMTP_EVENT_NONE, which is what `ObjectInfoChanged`
+            // becomes: libmtp does not translate it and drops its parameter, so
+            // there is no subject to act on.
+            return nil
+        }
     }
 }

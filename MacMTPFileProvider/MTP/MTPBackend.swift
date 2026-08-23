@@ -70,10 +70,22 @@ protocol MTPBackend: Sendable {
     ) async throws -> MTPItem
 
     func invalidate()
+
+    /// Asks to be told when the device changes something itself, naming the
+    /// folders whose listings no longer describe it.
+    ///
+    /// Nothing else in this protocol is a subscription, and this is one because
+    /// the report has no request to answer: a photo taken on the phone belongs
+    /// to no Finder operation. A backend that cannot hear from its device
+    /// inherits a no-op, which is honest — it never calls back rather than
+    /// calling back with nothing.
+    func observeChanges(_ handler: @escaping @Sendable (Set<MTPItemID>) -> Void)
 }
 
 extension MTPBackend {
     func invalidate() {}
+
+    func observeChanges(_ handler: @escaping @Sendable (Set<MTPItemID>) -> Void) {}
 
     /// A backend that never serves a stale page is never asked to refresh one.
     func refreshListing(of itemID: MTPItemID) async throws -> MTPListingChanges {

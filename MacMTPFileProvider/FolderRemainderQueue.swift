@@ -71,6 +71,29 @@ final class FolderRemainderQueue: @unchecked Sendable {
         }
     }
 
+    /// Records that the device changed `folder` under us, without disturbing a
+    /// fill already in progress.
+    ///
+    /// `arm` overwrites deliberately: the enumeration calling it has just
+    /// replaced what Finder shows and is the authority on both halves. A device
+    /// event is not. It knows the listing is wrong and nothing about how much
+    /// of it Finder has been handed, so dropping a `resumeAt` here would strand
+    /// a large folder part-filled — the re-read that followed would report only
+    /// what the *device* changed, and the withheld items, which were never news
+    /// to the device, would never arrive.
+    func armRefresh(_ folder: MTPItemID) {
+        lock.withLock {
+            if order.isEmpty {
+                lastBatchCompletion = nil
+            }
+            var work = workByFolder[folder] ?? Work(resumeAt: nil, needsRefresh: false)
+            work.needsRefresh = true
+            if workByFolder.updateValue(work, forKey: folder) == nil {
+                order.append(folder)
+            }
+        }
+    }
+
     func next() -> Pending? {
         lock.withLock {
             guard let folder = order.first, let work = workByFolder[folder] else {

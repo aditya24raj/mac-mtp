@@ -25,7 +25,7 @@ Pixel 6a                           dynamic domain display name
 - `Shared/FakeDeviceDescriptor.swift` models discovery output: stable device identity, user-visible name, and fixture selection. The app, extension, and tests compile this same Foundation-only source.
 - `MacMTP` is the SwiftUI containing app. It synchronizes ready real devices automatically and provides Connect/Disconnect actions for the optional fake fixtures.
 - `MacMTPFileProvider` is the embedded `com.apple.fileprovider-nonui` app extension. macOS creates a separate extension instance for each domain; the instance selects the matching device backend from `domain.identifier`.
-- `MacMTPFileProvider/MTP` is independent of FileProvider. It contains `MTPItemID`, `MTPItem`, the async `MTPBackend` protocol, `MTPTransferProgress`, the bounded `MTPMetadataCache`, `FakeMTPBackend`, and `LibMTPBackend`. `MTPBackend` covers both directions: enumeration and content fetch, plus folder creation, upload, delete, move/rename, and content replacement. Backends that cannot write inherit defaults reporting `writeUnsupported`.
+- `MacMTPFileProvider/MTP` is independent of FileProvider. It contains `MTPItemID`, `MTPItem`, the async `MTPBackend` protocol, `MTPTransferProgress`, the bounded `MTPMetadataCache`, the device-event decoding in `MTPDeviceEvents`, `FakeMTPBackend`, and `LibMTPBackend`. `MTPBackend` covers both directions: enumeration and content fetch, plus folder creation, upload, delete, move/rename, and content replacement. Backends that cannot write inherit defaults reporting `writeUnsupported`.
 - `MacMTPTests` compiles the backend and File Provider adapter sources into a small logic-test bundle. This keeps the proof of concept free of an extra framework while testing stable MTP identities, materialized bytes, metadata mapping, repeated and paged enumeration, the complete working set, and the write path against the fixture device.
 
 The intended replacement boundary is:
@@ -464,6 +464,32 @@ clang -fsanitize=address -g -O1 -Wall \
   Native/CLibMTP/Tests/shim_harness.c -o /tmp/shim_harness && /tmp/shim_harness
 ```
 
+Device events cannot be stubbed at all — which events a responder sends is a
+fact about the phone, not about this code — so `event_harness.c` links real
+libmtp and needs a real device. It asserts nothing and prints everything: every
+event with a timestamp, the watched folder's child count so that "no event" can
+be told apart from "nothing changed", and whether an interrupt read was in
+flight during each probe. **Quit Mac MTP first**; the extension holds the one
+MTP session whenever a domain is mounted.
+
+```sh
+clang -g -O1 -Wall \
+  -I/opt/homebrew/opt/libmtp/include -I/opt/homebrew/opt/libusb/include/libusb-1.0 \
+  Native/CLibMTP/Tests/event_harness.c \
+  /opt/homebrew/opt/libmtp/lib/libmtp.a /opt/homebrew/opt/libusb/lib/libusb-1.0.a \
+  -liconv -framework IOKit -framework Security -framework CoreFoundation \
+  -o /tmp/event_harness
+/tmp/event_harness --folder DCIM/Camera --seconds 120
+```
+
+Run it with `--folder` and take a photo to see a capture's event sequence. Run
+it *without* `--folder`, so the session lists only the storage root, to
+reproduce the observation that a responder announces nothing about a folder this
+session has not listed. Add `--selftest` to watch a host-initiated create and
+delete produce no events at all. The baseline read it prints is deliberately
+labelled warm: resolving the path already listed the folder, so it is not the
+four-second cold listing the same folder costs a fresh session.
+
 ## Remove or reset development domains
 
 Use the containing app rather than deleting anything under `~/Library/CloudStorage`:
@@ -496,9 +522,237 @@ pluginkit -m -A -D -p com.apple.fileprovider-nonui
 fileproviderctl dump
 ```
 
+## Watching the device
+
+A photo taken on the phone belongs to no Finder request, so nothing in the
+request/response shape of a File Provider extension can surface it. The phone
+has to say so itself, and it does: PTP carries events on the interrupt endpoint,
+and libmtp 1.1.23 exposes them.
+
+Three of them survive translation into something to act on — `ObjectAdded`,
+`ObjectRemoved`, and the two store events. `ObjectInfoChanged` does not: libmtp
+maps it to `LIBMTP_EVENT_NONE` and discards its parameter, so an object edited
+in place arrives with no subject. Nothing is lost by dropping it, because the
+events either side of it already name the folder. A phone charging over USB also
+sends a battery-level `DevicePropChanged` (`0x5001`) every half minute or so,
+which is ignored.
+
+The **async** API is what makes this affordable. `LIBMTP_Read_Event` blocks
+until an event arrives, which on a provider with one serialized queue per device
+means holding that queue open indefinitely. `LIBMTP_Read_Event_Async` submits an
+interrupt transfer and returns, and `LIBMTP_Handle_Events_Timeout_Completed`
+collects it. Measured against a Pixel 6a with a standalone harness:
+`LIBMTP_Get_Children` returned in 2–4 ms with an event read in flight, against
+4–19 ms warm without one, so an armed read costs the queue nothing. The pump
+runs once a second on the deferrable lane with a 1 ms timeout; it submits no USB
+traffic of its own, it only lets libusb hand over a transfer that has already
+completed.
+
+**Whether a folder has been listed gates the events, but not per session.** The
+first observation here was that a session which had listed only the storage root
+saw no `ObjectAdded` for a photo taken during it, while one that had listed
+`DCIM/Camera` saw the capture immediately — which read as a per-session rule and
+was written down as one. A later extension process then received object events
+for a folder *it* had never listed, which rules that out: the state belongs to
+the device or the USB connection, not to our session, and it most likely amounts
+to whether the responder has ever assigned handles for that folder while the
+phone has been plugged in.
+
+Not isolated, and the experiment that would settle it is cheap: unplug and
+replug the phone, then run `event_harness` **without** `--folder` and take a
+photo. Silence would confirm that a never-listed folder is silent; events would
+mean the first observation was something else. Either way it costs nothing
+practically — the provider can only act on folders it has cached, which are the
+ones that have been listed.
+
+A host-initiated change produces nothing at all. Creating and deleting a folder
+over MTP moved the storage root's child count from 26 to 27 and back with no
+event either way, which is what the spec allows: a responder need not tell an
+initiator about the initiator's own work. The provider already knows about those,
+so nothing is missing.
+
+### One capture is not one event
+
+What a camera capture actually sends, measured twice on a Pixel 6a:
+
+```text
+t+0.0   ObjectAdded    1962      the camera's pending file
+t+4.0   ObjectRemoved  1962
+t+6.0   ObjectAdded    1963      the republished file, under a new handle
+```
+
+The handle churns, which is why nothing here treats a handle as identity.
+
+How far apart those two adds are is not stable, and the obvious explanation for
+that turned out to be wrong. A standalone harness polling every 250 ms saw 2.0 s
+between them; the extension has recorded 3.99 s, 5.98 s and 6.0 s. That looked
+like the extension's own detection latency — its poll shares the one USB queue
+with previews and with the folder re-read the first event triggers — so the poll
+was moved to the interactive lane, where it waits for nothing but the operation
+in flight. **It changed nothing**: 5.98 s against 6.0 s, and the same 4.8 s from
+first event to the photo being reported. The gap belongs to the phone, most
+likely to its own media processing while it is also serving a folder to Finder,
+and the poll was moved back to the lane where work nobody waits on belongs.
+
+That variability, rather than any setting here, is what decides what a capture
+costs — which is why the wait is now **behind** the read rather than in front of
+it.
+
+A fixed settle window came first and is worth knowing about before anyone
+reaches for one again. Holding folders until the events went quiet for three
+seconds, then reading, measured 4.8 s from first event to the photo being
+reported when the republish landed after the window, and 8.9 s when it landed
+inside and the whole capture collapsed into one read — against 7.9 s for no
+window at all. One and a half seconds measured **10.5 s**, worse than either,
+because the window expired between the two adds and the folder was read twice
+with the useless read first. The window could not be tuned, because what it had
+to outlast was the phone's timing, and that varies by a factor of three.
+
+So the first event now refreshes immediately, and only a refresh that **found
+nothing** waits. A folder whose new object is already enumerable pays no wait at
+all; one whose object is not pays the same three seconds it used to, and then
+gets exactly one more look.
+
+Measured on a Pixel 6a, from the device's first event to the photo being
+reported: **3.1 s** on a freshly connected phone and **1.5 s** warm, against
+4.8–8.9 s with the settle window and 7.9 s with nothing at all. The refresh is
+armed about a millisecond after the event; the rest is the folder read.
+
+The trailing empty read went away with it, which was not the point but is the
+clearest sign the shape is right. Under the window, the republish arrived after
+a read that had already found the photo, so it bought nothing. Read immediately
+and the first read catches the camera's *pending* file, which the republish then
+corrects — the second read reports `1 changed, 1 gone` instead of `0 changed`.
+Two reads per capture either way, but both of them now do something.
+
+That retry is also a correctness fix rather than only a speed one, and it is the
+part with no measurement behind it because it never showed up in a capture. A
+change producing a *single* event — anything that is not a camera republishing
+its own file — was previously lost outright if the object was not yet listable
+when that one event arrived, because nothing was coming behind it to try again.
+
+**One extra read per report, and the asymmetry is what stops it.** An empty read
+is exactly the condition that schedules a retry, so a retry that renewed its own
+budget would re-read the folder every few seconds for as long as the phone
+stayed plugged in. That loop was written, caught by reading the code back rather
+than by anything failing, and is now the reason the decision lives in
+`MTPRefreshRetryPolicy` where a test can hold it: a retry reports itself with
+the budget already spent. A fresh event renews it; a retry overtaken by a newer
+event is abandoned rather than becoming a third read.
+
+Detection granularity was the other half of the delay. The poll ran once a
+second, so up to a second of the wait was the tick rather than anything real; it
+now runs every 250 ms, matching the standalone harness. The poll submits no USB
+traffic — it only lets libusb hand over a transfer that has already completed —
+so four wake-ups a second cost about a millisecond each on a lane that is idle
+whenever nobody is browsing.
+
+**The retry has never been seen to fire on hardware.** Two captures after the
+rewrite produced no retry at all, because Android made the new object listable
+before the first read reached it both times — and the earlier runs where a read
+did come back empty are not reproducible on demand, since whether the pending
+object can be listed varies between captures. What those two runs do establish
+is the negative: no retry fired when none was warranted, and nothing looped.
+The positive case rests on `MTPRefreshRetryPolicy`'s tests and on the empty
+reads observed before the rewrite. If it turns out to be dead code, the single
+event it exists for — a change that is not a camera republishing its own file —
+is the thing to go looking for before deleting it.
+
+Neither the old numbers nor the new ones count from the shutter. The gap between
+pressing it and the first `ObjectAdded` is Android's, it has not been measured
+here, and no number in this section should be read as shutter-to-screen.
+
+The republished handle still buys one empty re-read afterwards, about 800 ms on
+the lane nothing waits on. Suppressing it would mean treating a repeated
+`ObjectAdded` for a handle already in the listing as nothing new — a handle
+identity assumption refused everywhere else here, and not worth making for
+800 ms behind an already-visible photo.
+
+### Surviving a restart under an open window
+
+macOS restarts a File Provider extension routinely, and a folder can stay open
+in Finder across that restart. The new process has an empty listing cache, and
+Finder does not re-enumerate because its replica is still current — so a photo
+taken in that state reached the extension as an event naming a handle that
+matched nothing, and nothing happened. Reported from ordinary use, not found by
+testing: every test until then had quit the app first, which removes the domain
+and forces a fresh enumeration.
+
+The fix rests on a measurement that contradicts the addressability rule stated
+further up. **A responder will describe an object it has just announced, and its
+whole parent chain, in a session that has never listed the folder.** Measured on
+a Pixel 6a from a session that had listed only the storage root:
+
+```text
+depth 0  handle 2019  .pending-1788092941-_PXL_….jpg  parent=27   97 ms
+depth 1  handle 27    Camera                          parent=10    7 ms
+depth 2  handle 10    DCIM                            parent=0     4 ms
+```
+
+So an event whose parent handle matches no cached listing is resolved by asking
+the device to name the chain, and `path:00010001/DCIM/Camera` is reconstructed
+exactly rather than guessed at. The walk only runs when the cheap handle match
+fails, and it is capped at twelve levels.
+
+That alone was not enough. `refreshListing` diffs a fresh read against the
+previous listing, and after a restart there is no previous listing — so the read
+found the photo and reported nothing changed. It now falls back to the durable
+metadata snapshot, which survives the restart and describes exactly what Finder
+was shown before this process existed.
+
+Verified against the reproduced failure — extension killed, woken by listing a
+*different* folder so `DCIM/Camera` stayed unlisted, `Camera` still open in
+Finder: the event resolved to the right folder and the photo was reported 2.6 s
+later.
+
+One thing to know before trusting silence here. An earlier run of that same
+scenario produced **no events at all** for three minutes across a capture, while
+the MTP session was healthy enough to list another folder in 123 ms. It has not
+been explained, and it is why the poll now logs a health line once a minute —
+`armed`, events seen, arm failures, and the last libmtp return code. A feature
+whose failure mode is silence needs to say that it is alive; the process in that
+run had no instrumentation, so nothing can be concluded about it now.
+
+### Where the report goes
+
+An event names an object; Finder needs a folder. A removed handle is found in
+the listing that discovered it, which costs nothing. A new object is in no
+listing yet, so the device is asked for its parent — a responder reports an
+object at the top of a storage with parent 0, which is *not* the sentinel that
+creating one takes. Folders nobody has browsed resolve to nothing and are
+dropped.
+
+Delivery is the working set, the same channel a stale folder's re-read already
+uses, so the diffing, batching, and reporting were all in place. The one thing
+added is `FolderRemainderQueue.armRefresh`, which merges instead of overwriting:
+`arm` is right to overwrite for an enumeration, which has just replaced what
+Finder shows, but a device event knows only that the listing is wrong and
+nothing about how much of it Finder has been handed. Overwriting there would
+strand a large folder part-filled, since the re-read that followed would report
+only what the device changed and the withheld items — never news to the device —
+would never arrive.
+
+### The reader outlives the backend on purpose
+
+`LIBMTP_Read_Event_Async` takes a bare pointer and holds it until the transfer
+completes, and libmtp offers no way to cancel one that is outstanding. macOS
+builds more than one extension instance per process — observed here twice, two
+backends for the same device inside one PID — so a reader owned by a backend can
+be deallocated while its transfer is still armed. The next instance's pump then
+completes that transfer into freed memory. That is not theoretical: it crashed
+the extension with `EXC_BAD_ACCESS` in `objc_retain` inside the callback, with
+`LIBMTP_Read_Event_Cb` directly above it in the trace, and it took the tail of a
+folder that was still filling with it.
+
+Readers are therefore held in a process-wide registry keyed by device and never
+released, for the same reason and with the same shape as the libmtp handle
+registry beside it. The callback itself does nothing but record what arrived: it
+runs on whichever thread is inside libusb's event loop, which during a download
+is the scheduler thread part-way through a blocking bulk transfer.
+
 ## Deliberate Phase 2D limits
 
-Writes go to the device but the device is not watched. The change feed finishes delivering a folder that the first enumeration reported short, and delivers the re-read owed by a folder that was served from a listing already out of date (both below). It still has no way to learn about a change on its own: a file added or removed in the camera app surfaces the next time a folder is enumerated past its freshness window, not when it happens. A sync anchor this build cannot read is reported as expired so Finder re-reads the container instead of being stranded on a listing from an older build.
+The change feed finishes delivering a folder that the first enumeration reported short, delivers the re-read owed by a folder that was served from a listing already out of date (both below), and delivers what the phone changed on its own (see **Watching the device** above). What it still cannot report is a change in a folder that has never been browsed on this Mac: there is no durable snapshot of it to diff a fresh read against, so nothing can be said to have changed. Its first listing reads the device anyway, so the gap costs nothing. A folder browsed before but not since the extension last restarted *is* covered — see **Surviving a restart under an open window**. A sync anchor this build cannot read is reported as expired so Finder re-reads the container instead of being stranded on a listing from an older build.
 
 Changing the identifier format invalidates File Provider's stored identifiers: after upgrading from a build that identified items by object handle, already-browsed folders report missing items until the domain is recreated by reconnecting the phone or using **Reset Finder**. Stale identifiers are rejected rather than resolved, so the failure is a visible error rather than the wrong file.
 

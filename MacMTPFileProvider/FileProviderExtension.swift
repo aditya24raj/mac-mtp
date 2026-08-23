@@ -66,9 +66,39 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
         }
         super.init()
 
+        // A photo taken on the phone belongs to no Finder request, so the only
+        // way it reaches a window someone is looking at is the change feed.
+        backend.observeChanges { [weak self] folders in
+            self?.deviceReportedChanges(to: folders)
+        }
+
         ProviderLog.lifecycle.info(
             "Initialized \(backendDescription, privacy: .public), domain \(domain.identifier.rawValue, privacy: .public)"
         )
+    }
+
+    /// Queues a re-read of the folders the device changed under us and asks the
+    /// system to come and collect it.
+    ///
+    /// This is the same hand-off an enumeration uses when it serves a stale
+    /// folder — the working set is the one channel a replicated provider is
+    /// pulled for changes on — so the diffing, the batching, and the reporting
+    /// are all already there. What the device adds is a reason to start it that
+    /// nobody asked for.
+    private func deviceReportedChanges(to folders: Set<MTPItemID>) {
+        guard !folders.isEmpty else { return }
+        for folder in folders {
+            remainders.armRefresh(folder)
+        }
+        guard let manager else { return }
+        manager.signalEnumerator(for: .workingSet) { error in
+            guard let error else { return }
+            // The folders stay as they were until Finder next reopens them,
+            // which is the same place a missed signal always leaves them.
+            ProviderLog.enumeration.error(
+                "Could not signal \(folders.count, privacy: .public) device-changed folder(s): \(error.localizedDescription, privacy: .public)"
+            )
+        }
     }
 
     func invalidate() {
