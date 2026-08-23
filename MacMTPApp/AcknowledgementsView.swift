@@ -29,28 +29,46 @@ enum Acknowledgements {
     ]
 
     private static func load() -> [LicenseDocument] {
-        resources.compactMap { fileName, title in
-            guard
-                let url = Bundle.main.url(
-                    forResource: fileName,
-                    withExtension: nil,
-                    subdirectory: "licenses"
-                ),
-                let text = try? String(contentsOf: url, encoding: .utf8)
-            else {
-                // A missing license text is a licensing failure that would
-                // otherwise look like an empty panel, so say which file is
-                // gone rather than showing nothing.
-                return LicenseDocument(
-                    id: fileName,
-                    title: title,
-                    text: "\(fileName) is missing from this build.\n\n"
-                        + "Run Scripts/build-native-deps.sh to regenerate "
-                        + "Vendor/licenses, then rebuild."
-                )
-            }
-            return LicenseDocument(id: fileName, title: title, text: text)
+        resources.map { fileName, title in
+            LicenseDocument(
+                id: fileName,
+                title: title,
+                text: text(forResource: fileName)
+            )
         }
+    }
+
+    private static func text(forResource fileName: String) -> String {
+        guard
+            let url = Bundle.main.url(
+                forResource: fileName,
+                withExtension: nil,
+                subdirectory: "licenses"
+            )
+        else {
+            // A license text we cannot show is a licensing failure that would
+            // otherwise look like an empty panel, so name the file that is
+            // gone rather than showing nothing.
+            return """
+                \(fileName) is missing from this build.
+
+                Run Scripts/build-native-deps.sh to regenerate Vendor/licenses, \
+                then rebuild.
+                """
+        }
+
+        guard let data = try? Data(contentsOf: url) else {
+            return "\(fileName) could not be read from this build."
+        }
+
+        // libmtp ships its COPYING as Latin-1 — the copyright sign in its first
+        // paragraph is a single 0xA9 byte, which is not valid UTF-8 — while
+        // libusb ships plain ASCII. Decoding UTF-8 only would drop the whole
+        // LGPL text on the floor, so fall back rather than fail. Latin-1
+        // accepts any byte sequence, which makes this the last step.
+        return String(data: data, encoding: .utf8)
+            ?? String(data: data, encoding: .isoLatin1)
+            ?? "\(fileName) is not text this app can display."
     }
 }
 
