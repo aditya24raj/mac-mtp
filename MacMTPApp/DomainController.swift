@@ -111,7 +111,12 @@ final class DeviceDomainController: ObservableObject {
             // was closed. Measured with a Finder window left open on a folder:
             // after the domains are removed and re-added, macOS asks only for
             // the working set and the root, never for the folder's identifier.
-            try? MTPDeviceRegistry.live().removeAllMetadata()
+            let registry = try? MTPDeviceRegistry.live()
+            try? registry?.removeAllMetadata()
+            // The saved descriptors carry the phone's serial number, and with
+            // every domain gone there is nothing left to resolve one for. The
+            // next launch rescans USB and writes whatever is actually there.
+            try? registry?.removeAllDevices()
 
             registeredDeviceIDs = []
             registeredRealDeviceIDs = []
@@ -125,12 +130,61 @@ final class DeviceDomainController: ObservableObject {
         }
     }
 
+    /// Deletes saved data that outlived the events meant to clear it.
+    ///
+    /// Runs at launch because that is the first moment after a crash or a force
+    /// quit — the cases where neither the unplug nor the quit path ran — at
+    /// which anything is in a position to notice.
+    func discardExpiredData() {
+        do {
+            let registry = try MTPDeviceRegistry.live()
+            let removed = try registry.removeExpiredMetadata()
+            if removed > 0 {
+                Self.logger.info(
+                    "Discarded \(removed, privacy: .public) expired metadata snapshot(s) at launch"
+                )
+            }
+            if try registry.removeExpiredDevices() {
+                Self.logger.info("Discarded expired device descriptors at launch")
+            }
+        } catch {
+            // Anything not swept is retried at the next launch, and nothing a
+            // person is doing depends on this having run.
+            Self.logger.error(
+                "Could not sweep expired data: \(error.localizedDescription, privacy: .public)"
+            )
+        }
+    }
+
+    /// Forgets what was learned about the phone a domain belonged to.
+    private static func discardMetadata(forDomainIdentifierRawValue rawValue: String) {
+        guard let stableID = MTPDeviceDescriptor.stableID(
+            forDomainIdentifierRawValue: rawValue
+        ) else { return }
+        do {
+            try MTPDeviceRegistry.live().removeMetadata(forStableID: stableID)
+        } catch {
+            // The launch sweep is the backstop, so this is worth recording
+            // rather than surfacing.
+            logger.error(
+                "Could not discard metadata for \(rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)"
+            )
+        }
+    }
+
     private func reconcileRealDevices(_ discoveredDevices: [MTPDeviceDescriptor]) async {
         let readyDevices = discoveredDevices.filter { $0.availability == .ready }
         do {
             let registry = try MTPDeviceRegistry.live()
             if try registry.loadDevices() != readyDevices {
                 try registry.saveDevices(readyDevices)
+            } else if !readyDevices.isEmpty {
+                // Unchanged, so nothing needs writing — but the launch sweep
+                // dates this file to decide whether it has outlived its
+                // purpose, and a phone left plugged in for days changes
+                // nothing about the list. Without this the sweep would expire
+                // the descriptor of a device that is connected right now.
+                try? registry.touchDevices()
             }
 
             let domains = try await NSFileProviderManager.domains()
@@ -139,6 +193,12 @@ final class DeviceDomainController: ObservableObject {
                 domainIdentifierRawValue: domain.identifier.rawValue
             ) && !expectedIdentifiers.contains(domain.identifier.rawValue) {
                 _ = try await NSFileProviderManager.remove(domain, mode: .removeAll)
+                // The phone is gone, so its metadata snapshot describes
+                // something that is no longer here to be browsed. Holding an
+                // index of a disconnected phone's file tree buys nothing: the
+                // next connection recreates the domain, and File Provider asks
+                // only for the working set and the root when it does.
+                Self.discardMetadata(forDomainIdentifierRawValue: domain.identifier.rawValue)
                 Self.logger.info(
                     "Removed disconnected real-device domain \(domain.identifier.rawValue, privacy: .public)"
                 )
@@ -223,6 +283,10 @@ final class DeviceDomainController: ObservableObject {
             for domain in domains where domain.identifier.rawValue == device.domainIdentifierRawValue {
                 _ = try await NSFileProviderManager.remove(domain, mode: .removeAll)
             }
+            // Reset Finder already discards the replica with `.removeAll`.
+            // Keeping the metadata snapshot across that would make the reset
+            // partial in the one way a person asking for it would not expect.
+            try? registry.removeMetadata(forStableID: device.stableID)
             try await addDomain(for: device)
             try await refreshRegisteredRealDevices()
             realDeviceErrorMessage = nil

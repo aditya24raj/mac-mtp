@@ -66,7 +66,9 @@ final class MTPMetadataCache: @unchecked Sendable {
     init(
         rootItems: [MTPItem],
         snapshotURL: URL,
-        maximumItems: Int = 20_000
+        maximumItems: Int = 20_000,
+        snapshotLifetime: TimeInterval = MTPDeviceRegistry.metadataSnapshotLifetime,
+        now: Date = Date()
     ) {
         self.snapshotURL = snapshotURL
         self.maximumItems = max(rootItems.count + 1, maximumItems)
@@ -74,19 +76,34 @@ final class MTPMetadataCache: @unchecked Sendable {
         orderedRootIDs = rootItems.map(\.id)
         rootIDs = Set(orderedRootIDs)
 
-        // Timed because this runs inside the extension's initializer, which is
-        // on the path to a folder's first paint: macOS builds the extension when
-        // Finder first touches the domain, and nothing can be answered until
-        // this returns. The bound above is 20,000 items, so this is the largest
-        // fixed cost in a cold open and it had never been measured.
-        let decodeStart = DispatchTime.now()
-        let storedItems = (try? JSONDecoder().decode(
-            [StoredItem].self,
-            from: Data(contentsOf: snapshotURL)
-        ))?.map(\.item) ?? []
-        Logger(subsystem: "dev.macmtp.prototype", category: "extension").info(
-            "Decoded \(storedItems.count, privacy: .public) snapshot items in \((DispatchTime.now().uptimeNanoseconds &- decodeStart.uptimeNanoseconds) / 1_000_000, privacy: .public) ms"
-        )
+        let logger = Logger(subsystem: "dev.macmtp.prototype", category: "extension")
+
+        // An expired snapshot is deleted rather than merely ignored. What it
+        // holds is an index of the phone's file tree, so leaving a file this
+        // build has already decided not to trust sitting in the container would
+        // keep the data without any of the benefit.
+        let storedItems: [MTPItem]
+        if FileManager.default.fileExists(atPath: snapshotURL.path),
+           MTPDeviceRegistry.isExpired(snapshotURL, olderThan: snapshotLifetime, now: now) {
+            try? FileManager.default.removeItem(at: snapshotURL)
+            logger.info("Discarded a metadata snapshot older than its lifetime")
+            storedItems = []
+        } else {
+            // Timed because this runs inside the extension's initializer, which
+            // is on the path to a folder's first paint: macOS builds the
+            // extension when Finder first touches the domain, and nothing can be
+            // answered until this returns. The bound above is 20,000 items, so
+            // this is the largest fixed cost in a cold open and it had never
+            // been measured.
+            let decodeStart = DispatchTime.now()
+            storedItems = (try? JSONDecoder().decode(
+                [StoredItem].self,
+                from: Data(contentsOf: snapshotURL)
+            ))?.map(\.item) ?? []
+            logger.info(
+                "Decoded \(storedItems.count, privacy: .public) snapshot items in \((DispatchTime.now().uptimeNanoseconds &- decodeStart.uptimeNanoseconds) / 1_000_000, privacy: .public) ms"
+            )
+        }
         itemsByID = Dictionary(storedItems.map { ($0.id, $0) }) { _, latest in latest }
         for item in rootItems {
             itemsByID[item.id] = item

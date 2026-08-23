@@ -38,6 +38,21 @@ struct MTPDeviceDescriptor: Codable, Hashable, Identifiable, Sendable {
         domainIdentifierRawValue.hasPrefix(domainIdentifierPrefix)
     }
 
+    /// The `stableID` a domain identifier was built from, or `nil` if the
+    /// identifier does not belong to this provider.
+    ///
+    /// The inverse of `domainIdentifierRawValue`, and it is only an inverse
+    /// because `makeStableID` always returns an `mtp-` prefixed string: the
+    /// forward direction strips that prefix and the domain prefix puts it back.
+    /// Needed when a device has already been dropped from the registry — an
+    /// unplug saves the shortened device list before the domains are
+    /// reconciled — so the domain identifier is all that is left to name the
+    /// files that device owns.
+    static func stableID(forDomainIdentifierRawValue rawValue: String) -> String? {
+        guard matches(domainIdentifierRawValue: rawValue) else { return nil }
+        return "mtp-" + rawValue.removingPrefix(domainIdentifierPrefix)
+    }
+
     var displayName: String {
         let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedModel.isEmpty { return trimmedModel }

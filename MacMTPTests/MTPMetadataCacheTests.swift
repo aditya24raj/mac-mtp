@@ -109,9 +109,53 @@ final class MTPMetadataCacheTests: XCTestCase {
         XCTAssertEqual(reloaded.rootItems().map(\.name), ["Internal shared storage"])
     }
 
+    func testSnapshotPastItsLifetimeIsNotReadAndIsDeleted() throws {
+        let cache = makeCache()
+        let items = (0..<3).map(makeFile(index:))
+        cache.merge(items)
+        cache.flush()
+        cache.waitForPendingWrites()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: snapshotURL.path))
+
+        // An index of somebody's phone is not something to keep around on the
+        // chance it is still accurate, so an expired one is deleted rather than
+        // skipped: ignoring it would leave the data with none of the benefit.
+        let lifetime: TimeInterval = 3600
+        let reloaded = makeCache(
+            snapshotLifetime: lifetime,
+            now: Date().addingTimeInterval(lifetime + 60)
+        )
+
+        XCTAssertNil(reloaded.item(for: fileID(index: 0)))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: snapshotURL.path))
+        // The roots are handed in rather than read, so they survive.
+        XCTAssertEqual(reloaded.rootItems().map(\.id), [MTPItemID(storageID: storageID)])
+    }
+
+    func testSnapshotInsideItsLifetimeIsStillRead() throws {
+        let cache = makeCache()
+        let items = (0..<3).map(makeFile(index:))
+        cache.merge(items)
+        cache.flush()
+        cache.waitForPendingWrites()
+
+        let lifetime: TimeInterval = 3600
+        let reloaded = makeCache(
+            snapshotLifetime: lifetime,
+            now: Date().addingTimeInterval(lifetime / 2)
+        )
+
+        for original in items {
+            XCTAssertEqual(reloaded.item(for: original.id), original)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: snapshotURL.path))
+    }
+
     private func makeCache(
         rootName: String = "Internal shared storage",
-        maximumItems: Int = 20_000
+        maximumItems: Int = 20_000,
+        snapshotLifetime: TimeInterval = MTPDeviceRegistry.metadataSnapshotLifetime,
+        now: Date = Date()
     ) -> MTPMetadataCache {
         MTPMetadataCache(
             rootItems: [
@@ -124,9 +168,15 @@ final class MTPMetadataCacheTests: XCTestCase {
                     size: nil
                 )
             ],
-            snapshotURL: directoryURL.appendingPathComponent("metadata.json", isDirectory: false),
-            maximumItems: maximumItems
+            snapshotURL: snapshotURL,
+            maximumItems: maximumItems,
+            snapshotLifetime: snapshotLifetime,
+            now: now
         )
+    }
+
+    private var snapshotURL: URL {
+        directoryURL.appendingPathComponent("metadata.json", isDirectory: false)
     }
 
     private func fileID(index: Int) -> MTPItemID {

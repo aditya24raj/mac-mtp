@@ -106,6 +106,163 @@ final class MTPDeviceDescriptorTests: XCTestCase {
         )
     }
 
+    func testStableIDRoundTripsThroughTheDomainIdentifier() {
+        let descriptor = makeDescriptor()
+        XCTAssertEqual(
+            MTPDeviceDescriptor.stableID(
+                forDomainIdentifierRawValue: descriptor.domainIdentifierRawValue
+            ),
+            descriptor.stableID
+        )
+        // An identifier belonging to some other provider names nothing here,
+        // and must not be turned into a path this app would then delete.
+        XCTAssertNil(
+            MTPDeviceDescriptor.stableID(forDomainIdentifierRawValue: "com.example.other")
+        )
+    }
+
+    func testRemovingOneDeviceSnapshotLeavesTheOthers() throws {
+        let directoryURL = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("MTPRegistryTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directoryURL) }
+        let registry = MTPDeviceRegistry(directoryURL: directoryURL)
+
+        let goneURL = registry.metadataSnapshotURL(forStableID: "mtp-gone")
+        let stayURL = registry.metadataSnapshotURL(forStableID: "mtp-stay")
+        try FileManager.default.createDirectory(
+            at: goneURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data("[]".utf8).write(to: goneURL)
+        try Data("[]".utf8).write(to: stayURL)
+
+        try registry.removeMetadata(forStableID: "mtp-gone")
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: goneURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: stayURL.path))
+        // Unplugging a phone whose snapshot was never written is ordinary, not
+        // an error.
+        XCTAssertNoThrow(try registry.removeMetadata(forStableID: "mtp-never-written"))
+    }
+
+    func testSweepRemovesExpiredSnapshotsAndKeepsFreshOnes() throws {
+        let directoryURL = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("MTPRegistryTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directoryURL) }
+        let registry = MTPDeviceRegistry(directoryURL: directoryURL)
+        let lifetime: TimeInterval = 3600
+
+        let staleURL = registry.metadataSnapshotURL(forStableID: "mtp-stale")
+        let freshURL = registry.metadataSnapshotURL(forStableID: "mtp-fresh")
+        try FileManager.default.createDirectory(
+            at: staleURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data("[]".utf8).write(to: staleURL)
+        try Data("[]".utf8).write(to: freshURL)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date().addingTimeInterval(-(lifetime + 60))],
+            ofItemAtPath: staleURL.path
+        )
+
+        let removed = try registry.removeExpiredMetadata(olderThan: lifetime)
+
+        XCTAssertEqual(removed, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staleURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: freshURL.path))
+    }
+
+    func testSweepOfAnAbsentMetadataDirectoryIsNotAnError() throws {
+        let directoryURL = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("MTPRegistryTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directoryURL) }
+        let registry = MTPDeviceRegistry(directoryURL: directoryURL)
+
+        XCTAssertEqual(try registry.removeExpiredMetadata(), 0)
+    }
+
+    func testQuitDiscardsTheSavedDescriptorsAndTheirSerial() throws {
+        let directoryURL = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("MTPRegistryTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directoryURL) }
+        let registry = MTPDeviceRegistry(directoryURL: directoryURL)
+
+        try registry.saveDevices([makeDescriptor()])
+        XCTAssertFalse(try registry.loadDevices().isEmpty)
+
+        try registry.removeAllDevices()
+
+        XCTAssertTrue(try registry.loadDevices().isEmpty)
+        // Quitting twice is ordinary, not an error.
+        XCTAssertNoThrow(try registry.removeAllDevices())
+    }
+
+    func testDescriptorsLastSeenConnectedTooLongAgoAreRefusedAndDeleted() throws {
+        let directoryURL = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("MTPRegistryTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directoryURL) }
+        let registry = MTPDeviceRegistry(directoryURL: directoryURL)
+        let lifetime: TimeInterval = 3600
+
+        try registry.saveDevices([makeDescriptor()])
+
+        // Every reader honours the bound, so an extension launched before the
+        // app next runs cannot resolve a descriptor the sweep would have taken.
+        let loaded = try registry.loadDevices(
+            olderThan: lifetime,
+            now: Date().addingTimeInterval(lifetime + 60)
+        )
+
+        XCTAssertTrue(loaded.isEmpty)
+        XCTAssertTrue(try registry.loadDevices().isEmpty)
+    }
+
+    func testTouchingKeepsAConnectedDeviceFromExpiring() throws {
+        let directoryURL = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("MTPRegistryTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directoryURL) }
+        let registry = MTPDeviceRegistry(directoryURL: directoryURL)
+        let lifetime: TimeInterval = 3600
+        let descriptor = makeDescriptor()
+
+        try registry.saveDevices([descriptor])
+        // The file is only rewritten when the list changes, so a phone left
+        // plugged in for days would otherwise be swept while still connected.
+        try registry.touchDevices(now: Date().addingTimeInterval(lifetime))
+
+        let stillHere = try registry.loadDevices(
+            olderThan: lifetime,
+            now: Date().addingTimeInterval(lifetime + 60)
+        )
+
+        XCTAssertEqual(stillHere, [descriptor])
+        XCTAssertFalse(
+            try registry.removeExpiredDevices(
+                olderThan: lifetime,
+                now: Date().addingTimeInterval(lifetime + 60)
+            )
+        )
+    }
+
+    func testSweepTakesDescriptorsNothingHasSeenConnected() throws {
+        let directoryURL = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("MTPRegistryTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directoryURL) }
+        let registry = MTPDeviceRegistry(directoryURL: directoryURL)
+        let lifetime: TimeInterval = 3600
+
+        try registry.saveDevices([makeDescriptor()])
+
+        XCTAssertTrue(
+            try registry.removeExpiredDevices(
+                olderThan: lifetime,
+                now: Date().addingTimeInterval(lifetime + 60)
+            )
+        )
+        // Nothing left to take on the next launch.
+        XCTAssertFalse(try registry.removeExpiredDevices(olderThan: lifetime))
+    }
+
     func testRemovingAllMetadataDiscardsEverySnapshot() throws {
         let directoryURL = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("MTPRegistryTests-\(UUID().uuidString)", isDirectory: true)

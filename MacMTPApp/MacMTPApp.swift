@@ -27,6 +27,9 @@ struct MacMTPApp: App {
                     )
                     transferMonitor.start()
                     transferWindow.attach(to: transferMonitor)
+                    // Before monitoring, so a scan cannot refresh the dates
+                    // the sweep is about to read.
+                    domainController.discardExpiredData()
                     discoveryController.startMonitoring()
                     await domainController.ensurePlaceholderDomain()
                     if CommandLine.arguments.contains("--reset-fixtures") {
