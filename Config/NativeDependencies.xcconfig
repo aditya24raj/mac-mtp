@@ -9,3 +9,10 @@ SWIFT_INCLUDE_PATHS = $(inherited) $(SRCROOT)/Native
 HEADER_SEARCH_PATHS = $(inherited) $(VENDOR_ROOT)/include $(VENDOR_ROOT)/include/libusb-1.0
 LIBRARY_SEARCH_PATHS = $(inherited) $(VENDOR_ROOT)/lib
 OTHER_LDFLAGS = $(inherited) -lmtp -lusb-1.0
+
+// The embed phase copies dylibs that build-native-deps.sh already signed, and
+// Release would otherwise try to strip them. Stripping would invalidate that
+// signature, so the linker declines and warns on every release build. Say no
+// up front: the vendored dylibs ship as built, and the embed phase re-signs
+// them with the app's identity anyway.
+COPY_PHASE_STRIP = NO

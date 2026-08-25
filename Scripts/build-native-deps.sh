@@ -17,32 +17,12 @@
 #
 set -euo pipefail
 
-# Upstream release tarballs. The checksums are Homebrew's for the same
-# versions, not ones this script computed from what it downloaded.
-LIBUSB_VERSION="1.0.30"
-LIBUSB_URL="https://github.com/libusb/libusb/releases/download/v${LIBUSB_VERSION}/libusb-${LIBUSB_VERSION}.tar.bz2"
-LIBUSB_SHA256="fea36f34f9156400209595e300840767ab1a385ede1dc7ee893015aea9c6dbaf"
-
-# Native/CLibMTP/shim.h refuses to run against any libmtp but this one: it
-# reproduces structure layouts that are not part of the public headers. Moving
-# this version means re-verifying that shim.
-LIBMTP_VERSION="1.1.23"
-LIBMTP_URL="https://downloads.sourceforge.net/project/libmtp/libmtp/${LIBMTP_VERSION}/libmtp-${LIBMTP_VERSION}.tar.gz"
-LIBMTP_SHA256="74a2b6e8cb4a0304e95b995496ea3ac644c29371649b892b856e22f12a0bdeed"
-
-# Internal libmtp symbols added to its export list. See the comment at the
-# libmtp build step, and Native/CLibMTP/shim.h for the caller.
-LIBMTP_EXTRA_EXPORTS=(ptp_mtp_getobjectproplist_generic)
-
-DEPLOYMENT_TARGET="14.0"
-ARCHS=(arm64 x86_64)
-
-# The install names the app links against. Keep these in sync with
-# Config/NativeDependencies.xcconfig.
-LIBUSB_DYLIB="libusb-1.0.0.dylib"
-LIBMTP_DYLIB="libmtp.9.dylib"
-
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# Pinned versions, checksums, archs and dylib names. Shared with
+# verify-native-deps.sh so the two cannot disagree about what we ship.
+source "$ROOT/Scripts/native-deps-config.sh"
+
 WORK="$ROOT/.build/native-deps"
 CACHE="$WORK/tarballs"
 VENDOR="$ROOT/Vendor"
@@ -203,68 +183,8 @@ Mac MTP calls that entry point from Native/CLibMTP/shim.h for its depth-one
 bulk property query. libusb is unmodified.
 NOTICE
 
-log "Verifying"
-verify_failed=0
-check() {
-    if [[ "$1" == "ok" ]]; then printf '  ok   %s\n' "$2"; else printf '  FAIL %s\n' "$2"; verify_failed=1; fi
-}
-
-for dylib in "$LIBUSB_DYLIB" "$LIBMTP_DYLIB"; do
-    path="$VENDOR/lib/$dylib"
-
-    for arch in "${ARCHS[@]}"; do
-        if lipo -archs "$path" | tr ' ' '\n' | grep -qx "$arch"; then
-            check ok "$dylib contains $arch"
-        else
-            check fail "$dylib is missing $arch (has: $(lipo -archs "$path"))"
-        fi
-
-        # A slice built against a newer SDK's minimum would link here and fail
-        # on the macOS versions we claim to support.
-        minos="$(otool -arch "$arch" -l "$path" | awk '/minos/ {print $2; exit}')"
-        if [[ "$minos" == "$DEPLOYMENT_TARGET" ]]; then
-            check ok "$dylib $arch targets macOS $minos"
-        else
-            check fail "$dylib $arch targets macOS ${minos:-unknown}, expected $DEPLOYMENT_TARGET"
-        fi
-    done
-
-    if [[ "$(otool -D "$path" | tail -1)" == "@rpath/$dylib" ]]; then
-        check ok "$dylib install name is @rpath/$dylib"
-    else
-        check fail "$dylib install name is $(otool -D "$path" | tail -1)"
-    fi
-
-    # Anything outside @rpath and the system is a path that will not exist on a
-    # user's machine -- the whole problem this script exists to fix.
-    # otool -L prints a header line per architecture slice, so take only the
-    # indented dependency lines.
-    strays="$(otool -L "$path" | awk '/^\t/ {print $1}' | sort -u |
-        grep -v -e "^@rpath/" -e "^/usr/lib/" -e "^/System/Library/" || true)"
-    if [[ -z "$strays" ]]; then
-        check ok "$dylib has no absolute non-system dependencies"
-    else
-        check fail "$dylib links $(echo "$strays" | tr '\n' ' ')"
-    fi
-
-    if [[ "$dylib" == "$LIBMTP_DYLIB" ]]; then
-        for symbol in "${LIBMTP_EXTRA_EXPORTS[@]}"; do
-            if nm -gU "$path" | grep -q " _$symbol$"; then
-                check ok "$dylib exports $symbol"
-            else
-                check fail "$dylib does not export $symbol"
-            fi
-        done
-    fi
-
-    if codesign --verify "$path" 2>/dev/null; then
-        check ok "$dylib signature is valid"
-    else
-        check fail "$dylib signature is invalid"
-    fi
-done
-
-[[ "$verify_failed" -eq 0 ]] || fail "verification failed; Vendor/ was not updated cleanly"
+# The same checks CI and anyone reviewing a Vendor/ change can run on their own.
+"$ROOT/Scripts/verify-native-deps.sh" || fail "verification failed; Vendor/ was not updated cleanly"
 
 log "Done. Vendor/lib and Vendor/include are ready to commit."
 ls -la "$VENDOR/lib"
