@@ -10,16 +10,37 @@
 		BA0000000000000000000001 /* MacMTPApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000001 /* MacMTPApp.swift */; };
 		BA0000000000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* ContentView.swift */; };
 		BA0000000000000000000003 /* DomainController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000003 /* DomainController.swift */; };
-		BA0000000000000000000020 /* AcknowledgementsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000020 /* AcknowledgementsView.swift */; };
-		BA0000000000000000000008 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000008 /* AppDelegate.swift */; };
 		BA0000000000000000000004 /* FileProvider.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000001 /* FileProvider.framework */; };
-		BV0000000000000000000003 /* licenses in Resources */ = {isa = PBXBuildFile; fileRef = V10000000000000000000003 /* licenses */; };
-		BV0000000000000000000001 /* libmtp.9.dylib in Embed Libraries */ = {isa = PBXBuildFile; fileRef = V10000000000000000000001 /* libmtp.9.dylib */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
-		BV0000000000000000000002 /* libusb-1.0.0.dylib in Embed Libraries */ = {isa = PBXBuildFile; fileRef = V10000000000000000000002 /* libusb-1.0.0.dylib */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		BA0000000000000000000005 /* MacMTPFileProvider.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = P10000000000000000000002 /* MacMTPFileProvider.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		BA0000000000000000000006 /* LibMTPDeviceDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000005 /* LibMTPDeviceDiscovery.swift */; };
 		BA0000000000000000000007 /* MTPDeviceDiscoveryController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000006 /* MTPDeviceDiscoveryController.swift */; };
+		BA0000000000000000000008 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000008 /* AppDelegate.swift */; };
+		BA0000000000000000000009 /* TransferActivityMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000009 /* TransferActivityMonitor.swift */; };
+		BA0000000000000000000011 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000002 /* UniformTypeIdentifiers.framework */; };
+		BA0000000000000000000012 /* TransferWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000011 /* TransferWindow.swift */; };
+		BA0000000000000000000013 /* TransferWindowAutomation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* TransferWindowAutomation.swift */; };
 		BA0000000000000000000014 /* USBHotplugMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000013 /* USBHotplugMonitor.swift */; };
+		BA0000000000000000000015 /* TransferRowHold.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000014 /* TransferRowHold.swift */; };
+		BA0000000000000000000020 /* AcknowledgementsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000020 /* AcknowledgementsView.swift */; };
+		BE0000000000000000000001 /* FileProviderExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000001 /* FileProviderExtension.swift */; };
+		BE0000000000000000000002 /* FileProviderEnumerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000002 /* FileProviderEnumerator.swift */; };
+		BE0000000000000000000003 /* FileProviderItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000003 /* FileProviderItem.swift */; };
+		BE0000000000000000000004 /* FileProviderSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000004 /* FileProviderSupport.swift */; };
+		BE0000000000000000000005 /* ProviderLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000005 /* ProviderLog.swift */; };
+		BE0000000000000000000006 /* MTPItemID.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000011 /* MTPItemID.swift */; };
+		BE0000000000000000000007 /* MTPItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000012 /* MTPItem.swift */; };
+		BE0000000000000000000008 /* MTPBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000013 /* MTPBackend.swift */; };
+		BE0000000000000000000010 /* FileProvider.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000001 /* FileProvider.framework */; };
+		BE0000000000000000000011 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000002 /* UniformTypeIdentifiers.framework */; };
+		BE0000000000000000000014 /* LibMTPBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000015 /* LibMTPBackend.swift */; };
+		BE0000000000000000000015 /* MTPMetadataCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000016 /* MTPMetadataCache.swift */; };
+		BE0000000000000000000020 /* FolderRemainderQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000020 /* FolderRemainderQueue.swift */; };
+		BE0000000000000000000021 /* TransferReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000021 /* TransferReporter.swift */; };
+		BE0000000000000000000030 /* MTPThumbnailPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000030 /* MTPThumbnailPolicy.swift */; };
+		BE0000000000000000000040 /* MTPUSBScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000040 /* MTPUSBScheduler.swift */; };
+		BE0000000000000000000041 /* MTPDeviceSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000041 /* MTPDeviceSession.swift */; };
+		BE0000000000000000000050 /* MTPDeviceEvents.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000050 /* MTPDeviceEvents.swift */; };
+		BE0000000000000000000060 /* MTPTuning.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000060 /* MTPTuning.swift */; };
 		BS0000000000000000000004 /* MTPDeviceDescriptor.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000002 /* MTPDeviceDescriptor.swift */; };
 		BS0000000000000000000005 /* MTPDeviceDescriptor.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000002 /* MTPDeviceDescriptor.swift */; };
 		BS0000000000000000000006 /* MTPDeviceDescriptor.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000002 /* MTPDeviceDescriptor.swift */; };
@@ -32,50 +53,11 @@
 		BS0000000000000000000013 /* TransferActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000005 /* TransferActivity.swift */; };
 		BS0000000000000000000014 /* TransferActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000005 /* TransferActivity.swift */; };
 		BS0000000000000000000015 /* TransferActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000005 /* TransferActivity.swift */; };
-		BA0000000000000000000009 /* TransferActivityMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000009 /* TransferActivityMonitor.swift */; };
-		BA0000000000000000000011 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000002 /* UniformTypeIdentifiers.framework */; };
-		BA0000000000000000000012 /* TransferWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000011 /* TransferWindow.swift */; };
-		BA0000000000000000000013 /* TransferWindowAutomation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* TransferWindowAutomation.swift */; };
-		BT0000000000000000000023 /* TransferWindowAutomation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* TransferWindowAutomation.swift */; };
-		BA0000000000000000000015 /* TransferRowHold.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000014 /* TransferRowHold.swift */; };
-		BT0000000000000000000026 /* TransferRowHold.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000014 /* TransferRowHold.swift */; };
-		BT0000000000000000000027 /* TransferRowHoldTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000008 /* TransferRowHoldTests.swift */; };
-		BT0000000000000000000024 /* TransferWindowAutomationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000006 /* TransferWindowAutomationTests.swift */; };
-		BT0000000000000000000025 /* WritePathTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000007 /* WritePathTests.swift */; };
-		BE0000000000000000000001 /* FileProviderExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000001 /* FileProviderExtension.swift */; };
-		BE0000000000000000000002 /* FileProviderEnumerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000002 /* FileProviderEnumerator.swift */; };
-		BE0000000000000000000003 /* FileProviderItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000003 /* FileProviderItem.swift */; };
-		BE0000000000000000000004 /* FileProviderSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000004 /* FileProviderSupport.swift */; };
-		BE0000000000000000000005 /* ProviderLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000005 /* ProviderLog.swift */; };
-		BE0000000000000000000020 /* FolderRemainderQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000020 /* FolderRemainderQueue.swift */; };
-		BE0000000000000000000006 /* MTPItemID.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000011 /* MTPItemID.swift */; };
-		BE0000000000000000000007 /* MTPItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000012 /* MTPItem.swift */; };
-		BE0000000000000000000015 /* MTPMetadataCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000016 /* MTPMetadataCache.swift */; };
-		BE0000000000000000000030 /* MTPThumbnailPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000030 /* MTPThumbnailPolicy.swift */; };
-		BE0000000000000000000008 /* MTPBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000013 /* MTPBackend.swift */; };
-		BE0000000000000000000010 /* FileProvider.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000001 /* FileProvider.framework */; };
-		BE0000000000000000000011 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000002 /* UniformTypeIdentifiers.framework */; };
-		BE0000000000000000000012 /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000003 /* CoreGraphics.framework */; };
-		BE0000000000000000000013 /* ImageIO.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000004 /* ImageIO.framework */; };
-		BE0000000000000000000014 /* LibMTPBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000015 /* LibMTPBackend.swift */; };
 		BT0000000000000000000001 /* FakeMTPBackendTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000001 /* FakeMTPBackendTests.swift */; };
 		BT0000000000000000000002 /* MTPItemID.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000011 /* MTPItemID.swift */; };
 		BT0000000000000000000003 /* MTPItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000012 /* MTPItem.swift */; };
-		BT0000000000000000000017 /* MTPMetadataCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000016 /* MTPMetadataCache.swift */; };
-		BT0000000000000000000031 /* MTPThumbnailPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000030 /* MTPThumbnailPolicy.swift */; };
-		BT0000000000000000000032 /* MTPThumbnailPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000032 /* MTPThumbnailPolicyTests.swift */; };
-		BE0000000000000000000060 /* MTPTuning.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000060 /* MTPTuning.swift */; };
-		BT0000000000000000000060 /* MTPTuning.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000060 /* MTPTuning.swift */; };
-		BE0000000000000000000041 /* MTPDeviceSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000041 /* MTPDeviceSession.swift */; };
-		BE0000000000000000000040 /* MTPUSBScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000040 /* MTPUSBScheduler.swift */; };
-		BT0000000000000000000041 /* MTPUSBScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000040 /* MTPUSBScheduler.swift */; };
-		BE0000000000000000000050 /* MTPDeviceEvents.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000050 /* MTPDeviceEvents.swift */; };
-		BT0000000000000000000050 /* MTPDeviceEvents.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000050 /* MTPDeviceEvents.swift */; };
-		BT0000000000000000000051 /* MTPDeviceEventsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000051 /* MTPDeviceEventsTests.swift */; };
-		BT0000000000000000000042 /* FirstPaintTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000042 /* FirstPaintTests.swift */; };
 		BT0000000000000000000004 /* MTPBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000013 /* MTPBackend.swift */; };
 		BT0000000000000000000005 /* FakeMTPBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000014 /* FakeMTPBackend.swift */; };
-		BT0000000000000000000033 /* MTPBackend+Testing.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000009 /* MTPBackend+Testing.swift */; };
 		BT0000000000000000000006 /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000003 /* CoreGraphics.framework */; };
 		BT0000000000000000000007 /* ImageIO.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000004 /* ImageIO.framework */; };
 		BT0000000000000000000008 /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000005 /* XCTest.framework */; };
@@ -84,14 +66,30 @@
 		BT0000000000000000000011 /* FileProviderItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000003 /* FileProviderItem.swift */; };
 		BT0000000000000000000012 /* FileProviderSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000004 /* FileProviderSupport.swift */; };
 		BT0000000000000000000013 /* ProviderLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000005 /* ProviderLog.swift */; };
-		BT0000000000000000000020 /* FolderRemainderQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000020 /* FolderRemainderQueue.swift */; };
 		BT0000000000000000000014 /* FileProvider.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000001 /* FileProvider.framework */; };
 		BT0000000000000000000015 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000002 /* UniformTypeIdentifiers.framework */; };
 		BT0000000000000000000016 /* MTPDeviceDescriptorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000003 /* MTPDeviceDescriptorTests.swift */; };
+		BT0000000000000000000017 /* MTPMetadataCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000016 /* MTPMetadataCache.swift */; };
 		BT0000000000000000000018 /* MTPMetadataCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000004 /* MTPMetadataCacheTests.swift */; };
-		BE0000000000000000000021 /* TransferReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000021 /* TransferReporter.swift */; };
+		BT0000000000000000000020 /* FolderRemainderQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000020 /* FolderRemainderQueue.swift */; };
 		BT0000000000000000000021 /* TransferReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000021 /* TransferReporter.swift */; };
 		BT0000000000000000000022 /* TransferActivityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000005 /* TransferActivityTests.swift */; };
+		BT0000000000000000000023 /* TransferWindowAutomation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* TransferWindowAutomation.swift */; };
+		BT0000000000000000000024 /* TransferWindowAutomationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000006 /* TransferWindowAutomationTests.swift */; };
+		BT0000000000000000000025 /* WritePathTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000007 /* WritePathTests.swift */; };
+		BT0000000000000000000026 /* TransferRowHold.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000014 /* TransferRowHold.swift */; };
+		BT0000000000000000000027 /* TransferRowHoldTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000008 /* TransferRowHoldTests.swift */; };
+		BT0000000000000000000031 /* MTPThumbnailPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000030 /* MTPThumbnailPolicy.swift */; };
+		BT0000000000000000000032 /* MTPThumbnailPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000032 /* MTPThumbnailPolicyTests.swift */; };
+		BT0000000000000000000033 /* MTPBackend+Testing.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000009 /* MTPBackend+Testing.swift */; };
+		BT0000000000000000000041 /* MTPUSBScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000040 /* MTPUSBScheduler.swift */; };
+		BT0000000000000000000042 /* FirstPaintTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000042 /* FirstPaintTests.swift */; };
+		BT0000000000000000000050 /* MTPDeviceEvents.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000050 /* MTPDeviceEvents.swift */; };
+		BT0000000000000000000051 /* MTPDeviceEventsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000051 /* MTPDeviceEventsTests.swift */; };
+		BT0000000000000000000060 /* MTPTuning.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000060 /* MTPTuning.swift */; };
+		BV0000000000000000000001 /* libmtp.9.dylib in Embed Libraries */ = {isa = PBXBuildFile; fileRef = V10000000000000000000001 /* libmtp.9.dylib */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		BV0000000000000000000002 /* libusb-1.0.0.dylib in Embed Libraries */ = {isa = PBXBuildFile; fileRef = V10000000000000000000002 /* libusb-1.0.0.dylib */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		BV0000000000000000000003 /* licenses in Resources */ = {isa = PBXBuildFile; fileRef = V10000000000000000000003 /* licenses */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -105,6 +103,17 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
+		CP1000000000000000000001 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				BA0000000000000000000005 /* MacMTPFileProvider.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		CP1000000000000000000002 /* Embed Libraries */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
@@ -117,34 +126,23 @@
 			name = "Embed Libraries";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		CP1000000000000000000001 /* Embed App Extensions */ = {
-			isa = PBXCopyFilesBuildPhase;
-			buildActionMask = 2147483647;
-			dstPath = "";
-			dstSubfolderSpec = 13;
-			files = (
-				BA0000000000000000000005 /* MacMTPFileProvider.appex in Embed App Extensions */,
-			);
-			name = "Embed App Extensions";
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		A10000000000000000000001 /* MacMTPApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacMTPApp.swift; sourceTree = "<group>"; };
 		A10000000000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		A10000000000000000000003 /* DomainController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DomainController.swift; sourceTree = "<group>"; };
-		A10000000000000000000020 /* AcknowledgementsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AcknowledgementsView.swift; sourceTree = "<group>"; };
-		A10000000000000000000008 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		A10000000000000000000004 /* MacMTPApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MacMTPApp.entitlements; sourceTree = "<group>"; };
 		A10000000000000000000005 /* LibMTPDeviceDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibMTPDeviceDiscovery.swift; sourceTree = "<group>"; };
 		A10000000000000000000006 /* MTPDeviceDiscoveryController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceDiscoveryController.swift; sourceTree = "<group>"; };
-		A10000000000000000000013 /* USBHotplugMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = USBHotplugMonitor.swift; sourceTree = "<group>"; };
 		A10000000000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A10000000000000000000008 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		A10000000000000000000009 /* TransferActivityMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferActivityMonitor.swift; sourceTree = "<group>"; };
 		A10000000000000000000011 /* TransferWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferWindow.swift; sourceTree = "<group>"; };
 		A10000000000000000000012 /* TransferWindowAutomation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferWindowAutomation.swift; sourceTree = "<group>"; };
+		A10000000000000000000013 /* USBHotplugMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = USBHotplugMonitor.swift; sourceTree = "<group>"; };
 		A10000000000000000000014 /* TransferRowHold.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferRowHold.swift; sourceTree = "<group>"; };
+		A10000000000000000000020 /* AcknowledgementsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AcknowledgementsView.swift; sourceTree = "<group>"; };
 		C10000000000000000000001 /* Shared.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Shared.xcconfig; sourceTree = "<group>"; };
 		C10000000000000000000002 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		C10000000000000000000003 /* NativeDependencies.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = NativeDependencies.xcconfig; sourceTree = "<group>"; };
@@ -153,33 +151,31 @@
 		E10000000000000000000003 /* FileProviderItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileProviderItem.swift; sourceTree = "<group>"; };
 		E10000000000000000000004 /* FileProviderSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileProviderSupport.swift; sourceTree = "<group>"; };
 		E10000000000000000000005 /* ProviderLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderLog.swift; sourceTree = "<group>"; };
-		E10000000000000000000020 /* FolderRemainderQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderRemainderQueue.swift; sourceTree = "<group>"; };
-		E10000000000000000000021 /* TransferReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferReporter.swift; sourceTree = "<group>"; };
 		E10000000000000000000006 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		E10000000000000000000007 /* MacMTPFileProvider.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MacMTPFileProvider.entitlements; sourceTree = "<group>"; };
 		E10000000000000000000011 /* MTPItemID.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPItemID.swift; sourceTree = "<group>"; };
 		E10000000000000000000012 /* MTPItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPItem.swift; sourceTree = "<group>"; };
-		E10000000000000000000016 /* MTPMetadataCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPMetadataCache.swift; sourceTree = "<group>"; };
-		E10000000000000000000030 /* MTPThumbnailPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPThumbnailPolicy.swift; sourceTree = "<group>"; };
-		E10000000000000000000032 /* MTPThumbnailPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPThumbnailPolicyTests.swift; sourceTree = "<group>"; };
-		E10000000000000000000060 /* MTPTuning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPTuning.swift; sourceTree = "<group>"; };
-		E10000000000000000000041 /* MTPDeviceSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceSession.swift; sourceTree = "<group>"; };
-		E10000000000000000000040 /* MTPUSBScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPUSBScheduler.swift; sourceTree = "<group>"; };
-		E10000000000000000000050 /* MTPDeviceEvents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceEvents.swift; sourceTree = "<group>"; };
-		E10000000000000000000051 /* MTPDeviceEventsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceEventsTests.swift; sourceTree = "<group>"; };
-		E10000000000000000000042 /* FirstPaintTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstPaintTests.swift; sourceTree = "<group>"; };
 		E10000000000000000000013 /* MTPBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPBackend.swift; sourceTree = "<group>"; };
 		E10000000000000000000014 /* FakeMTPBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeMTPBackend.swift; sourceTree = "<group>"; };
 		E10000000000000000000015 /* LibMTPBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibMTPBackend.swift; sourceTree = "<group>"; };
-		T10000000000000000000009 /* MTPBackend+Testing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MTPBackend+Testing.swift"; sourceTree = "<group>"; };
-		V10000000000000000000003 /* licenses */ = {isa = PBXFileReference; lastKnownFileType = folder; name = licenses; path = Vendor/licenses; sourceTree = SOURCE_ROOT; };
-		V10000000000000000000001 /* libmtp.9.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libmtp.9.dylib; path = Vendor/lib/libmtp.9.dylib; sourceTree = SOURCE_ROOT; };
-		V10000000000000000000002 /* libusb-1.0.0.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = "libusb-1.0.0.dylib"; path = "Vendor/lib/libusb-1.0.0.dylib"; sourceTree = SOURCE_ROOT; };
+		E10000000000000000000016 /* MTPMetadataCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPMetadataCache.swift; sourceTree = "<group>"; };
+		E10000000000000000000020 /* FolderRemainderQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderRemainderQueue.swift; sourceTree = "<group>"; };
+		E10000000000000000000021 /* TransferReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferReporter.swift; sourceTree = "<group>"; };
+		E10000000000000000000030 /* MTPThumbnailPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPThumbnailPolicy.swift; sourceTree = "<group>"; };
+		E10000000000000000000032 /* MTPThumbnailPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPThumbnailPolicyTests.swift; sourceTree = "<group>"; };
+		E10000000000000000000040 /* MTPUSBScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPUSBScheduler.swift; sourceTree = "<group>"; };
+		E10000000000000000000041 /* MTPDeviceSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceSession.swift; sourceTree = "<group>"; };
+		E10000000000000000000042 /* FirstPaintTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstPaintTests.swift; sourceTree = "<group>"; };
+		E10000000000000000000050 /* MTPDeviceEvents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceEvents.swift; sourceTree = "<group>"; };
+		E10000000000000000000051 /* MTPDeviceEventsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceEventsTests.swift; sourceTree = "<group>"; };
+		E10000000000000000000060 /* MTPTuning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPTuning.swift; sourceTree = "<group>"; };
 		F10000000000000000000001 /* FileProvider.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = FileProvider.framework; path = System/Library/Frameworks/FileProvider.framework; sourceTree = SDKROOT; };
 		F10000000000000000000002 /* UniformTypeIdentifiers.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UniformTypeIdentifiers.framework; path = System/Library/Frameworks/UniformTypeIdentifiers.framework; sourceTree = SDKROOT; };
 		F10000000000000000000003 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
 		F10000000000000000000004 /* ImageIO.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ImageIO.framework; path = System/Library/Frameworks/ImageIO.framework; sourceTree = SDKROOT; };
 		F10000000000000000000005 /* XCTest.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = XCTest.framework; path = Platforms/MacOSX.platform/Developer/Library/Frameworks/XCTest.framework; sourceTree = DEVELOPER_DIR; };
+		NAT000000000000000000001 /* module.modulemap */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.module-map"; path = module.modulemap; sourceTree = "<group>"; };
+		NAT000000000000000000002 /* shim.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = shim.h; sourceTree = "<group>"; };
 		P10000000000000000000001 /* Mac MTP.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Mac MTP.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		P10000000000000000000002 /* MacMTPFileProvider.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MacMTPFileProvider.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		P10000000000000000000003 /* MacMTPTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MacMTPTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -195,8 +191,10 @@
 		T10000000000000000000006 /* TransferWindowAutomationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferWindowAutomationTests.swift; sourceTree = "<group>"; };
 		T10000000000000000000007 /* WritePathTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WritePathTests.swift; sourceTree = "<group>"; };
 		T10000000000000000000008 /* TransferRowHoldTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferRowHoldTests.swift; sourceTree = "<group>"; };
-		NAT000000000000000000001 /* module.modulemap */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.module-map; path = module.modulemap; sourceTree = "<group>"; };
-		NAT000000000000000000002 /* shim.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = shim.h; sourceTree = "<group>"; };
+		T10000000000000000000009 /* MTPBackend+Testing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MTPBackend+Testing.swift"; sourceTree = "<group>"; };
+		V10000000000000000000001 /* libmtp.9.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libmtp.9.dylib; path = Vendor/lib/libmtp.9.dylib; sourceTree = SOURCE_ROOT; };
+		V10000000000000000000002 /* libusb-1.0.0.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = "libusb-1.0.0.dylib"; path = "Vendor/lib/libusb-1.0.0.dylib"; sourceTree = SOURCE_ROOT; };
+		V10000000000000000000003 /* licenses */ = {isa = PBXFileReference; lastKnownFileType = folder; name = licenses; path = Vendor/licenses; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -215,8 +213,6 @@
 			files = (
 				BE0000000000000000000010 /* FileProvider.framework in Frameworks */,
 				BE0000000000000000000011 /* UniformTypeIdentifiers.framework in Frameworks */,
-				BE0000000000000000000012 /* CoreGraphics.framework in Frameworks */,
-				BE0000000000000000000013 /* ImageIO.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -238,7 +234,7 @@
 		G10000000000000000000000 = {
 			isa = PBXGroup;
 			children = (
-				G10000000000000000000009 /* CLibMTP */,
+				G10000000000000000000009 /* Native/CLibMTP */,
 				G10000000000000000000008 /* Shared */,
 				G10000000000000000000002 /* MacMTPApp */,
 				G10000000000000000000003 /* MacMTPFileProvider */,
@@ -370,7 +366,7 @@
 			path = Shared;
 			sourceTree = "<group>";
 		};
-		G10000000000000000000009 /* CLibMTP */ = {
+		G10000000000000000000009 /* Native/CLibMTP */ = {
 			isa = PBXGroup;
 			children = (
 				NAT000000000000000000001 /* module.modulemap */,
@@ -613,6 +609,7 @@
 			baseConfigurationReference = C10000000000000000000003 /* NativeDependencies.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = MacMTPApp/MacMTPApp.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development: 919523949550 (P4839U8AWY)";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				DEVELOPMENT_TEAM = KT5TBCPR76;
 				ENABLE_APP_SANDBOX = YES;
@@ -635,6 +632,7 @@
 			baseConfigurationReference = C10000000000000000000003 /* NativeDependencies.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = MacMTPApp/MacMTPApp.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development: 919523949550 (P4839U8AWY)";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				DEVELOPMENT_TEAM = KT5TBCPR76;
 				ENABLE_APP_SANDBOX = YES;
@@ -658,6 +656,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = MacMTPFileProvider/MacMTPFileProvider.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development: 919523949550 (P4839U8AWY)";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				DEVELOPMENT_TEAM = KT5TBCPR76;
 				ENABLE_APP_SANDBOX = YES;
@@ -682,6 +681,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = MacMTPFileProvider/MacMTPFileProvider.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development: 919523949550 (P4839U8AWY)";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				DEVELOPMENT_TEAM = KT5TBCPR76;
 				ENABLE_APP_SANDBOX = YES;
