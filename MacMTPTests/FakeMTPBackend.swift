@@ -1,6 +1,4 @@
-import CoreGraphics
 import Foundation
-import ImageIO
 
 /// A deterministic MTP-shaped device used by the File Provider proof of concept.
 ///
@@ -21,33 +19,18 @@ struct FakeMTPBackend: MTPBackend, Sendable {
         static let hello = download.appending("hello.txt")
     }
 
-    static let helloText = helloText(for: Variant.pixel)
+    static let helloText = "Hello from mac-mtp.\n"
 
-    /// Number of synthetic files in a `Large` fixture folder.
-    ///
-    /// Zero keeps the fixtures small for tests. Raise it to measure what File
-    /// Provider costs per item with no device involved: rebuild, relaunch the
-    /// app with `--reset-fixtures` for a cold replica, then time listing the
-    /// folder.
-    static let largeFolderItemCount = 0
+    private static let jpegFixture = Data(base64Encoded: """
+        /9j/4AAQSkZJRgABAQAASABIAAD/4QBARXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAAqACAAQAAAABAAAAAqADAAQAAAABAAAAAgAAAAD/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9sAQwACAgICAgIDAgIDBQMDAwUGBQUFBQYIBgYGBgYICggICAgICAoKCgoKCgoKDAwMDAwMDg4ODg4PDw8PDw8PDw8P/9sAQwECAgIEBAQHBAQHEAsJCxAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ/90ABAAB/9oADAMBAAIRAxEAPwDh6KKK/sw/ks//2Q==
+        """, options: .ignoreUnknownCharacters)!
 
     private static let storageID: UInt32 = 0x0001_0001
 
     private let store: FakeMTPStore
 
-    /// Two fixture personalities, so a test can prove that two backends serve
-    /// independent contents the way two phones would.
-    enum Variant: String, CaseIterable, Sendable {
-        case pixel = "Pixel"
-        case samsung = "Samsung Galaxy S24"
-
-        var seed: Int { self == .pixel ? 0 : 2 }
-    }
-
-    init(variant: Variant = .pixel) {
-        let firstJPEG = Self.makeJPEG(seed: variant.seed + 1)
-        let secondJPEG = Self.makeJPEG(seed: variant.seed + 2)
-        let helloData = Data(Self.helloText(for: variant).utf8)
+    init() {
+        let helloData = Data(Self.helloText.utf8)
 
         let items = [
             MTPItem(
@@ -72,12 +55,12 @@ struct FakeMTPBackend: MTPBackend, Sendable {
             MTPItem(
                 id: FixtureIDs.image1,
                 kind: .file,
-                size: firstJPEG.map { UInt64($0.count) }
+                size: UInt64(Self.jpegFixture.count)
             ),
             MTPItem(
                 id: FixtureIDs.image2,
                 kind: .file,
-                size: secondJPEG.map { UInt64($0.count) }
+                size: UInt64(Self.jpegFixture.count)
             ),
             MTPItem(
                 id: FixtureIDs.hello,
@@ -86,56 +69,22 @@ struct FakeMTPBackend: MTPBackend, Sendable {
             ),
         ]
 
-        let largeFolderID = FixtureIDs.internalStorage.appending("Large")
-        var allItems = items
-        var largeChildIDs: [MTPItemID] = []
-        if Self.largeFolderItemCount > 0 {
-            allItems.append(
-                MTPItem(
-                    id: largeFolderID,
-                    kind: .folder,
-                    size: nil
-                )
-            )
-            for index in 0..<Self.largeFolderItemCount {
-                let name = String(format: "synthetic-%05d.jpg", index)
-                let id = largeFolderID.appending(name)
-                largeChildIDs.append(id)
-                allItems.append(
-                    MTPItem(
-                        id: id,
-                        kind: .file,
-                        size: UInt64(1_000 + index),
-                        modificationDate: Date(timeIntervalSince1970: 1_700_000_000)
-                    )
-                )
-            }
-        }
-
-        var children: [MTPItemID: [MTPItemID]] = [
+        let children: [MTPItemID: [MTPItemID]] = [
             FixtureIDs.internalStorage: [FixtureIDs.dcim, FixtureIDs.download],
             FixtureIDs.dcim: [FixtureIDs.camera],
             FixtureIDs.camera: [FixtureIDs.image1, FixtureIDs.image2],
             FixtureIDs.download: [FixtureIDs.hello],
         ]
-        if !largeChildIDs.isEmpty {
-            children[FixtureIDs.internalStorage]?.append(largeFolderID)
-            children[largeFolderID] = largeChildIDs
-        }
         store = FakeMTPStore(
-            items: allItems,
+            items: items,
             rootItemIDs: [FixtureIDs.internalStorage],
             childIDsByParent: children,
             contentsByID: [
-                FixtureIDs.image1: firstJPEG.map(FakeFixtureContents.data) ?? .generationFailed,
-                FixtureIDs.image2: secondJPEG.map(FakeFixtureContents.data) ?? .generationFailed,
-                FixtureIDs.hello: .data(helloData),
+                FixtureIDs.image1: Self.jpegFixture,
+                FixtureIDs.image2: Self.jpegFixture,
+                FixtureIDs.hello: helloData,
             ]
         )
-    }
-
-    static func helloText(for variant: Variant) -> String {
-        "Hello from \(variant.rawValue) via mac-mtp.\n"
     }
 
     func cachedItem(for id: MTPItemID) -> MTPItem? {
@@ -168,12 +117,8 @@ struct FakeMTPBackend: MTPBackend, Sendable {
         progress: MTPTransferProgress?
     ) async throws {
         let requestedItem = try itemValue(for: id)
-        guard requestedItem.kind == .file, let contents = store.contents(of: id) else {
+        guard requestedItem.kind == .file, let data = store.contents(of: id) else {
             throw MTPBackendError.contentsUnavailable(id)
-        }
-
-        guard case .data(let data) = contents else {
-            throw MTPBackendError.contentGenerationFailed(id)
         }
 
         try FileManager.default.createDirectory(
@@ -187,7 +132,7 @@ struct FakeMTPBackend: MTPBackend, Sendable {
     func thumbnail(for id: MTPItemID) async throws -> Data? {
         let requestedItem = try itemValue(for: id)
         guard requestedItem.kind == .file,
-              case .data(let data)? = store.contents(of: id),
+              let data = store.contents(of: id),
               data.starts(with: [0xff, 0xd8])
         else {
             // Matches a real device: only image objects carry a preview.
@@ -225,7 +170,7 @@ struct FakeMTPBackend: MTPBackend, Sendable {
             size: UInt64(data.count),
             modificationDate: Date()
         )
-        store.insert(file, in: parent, contents: .data(data))
+        store.insert(file, in: parent, contents: data)
         return file
     }
 
@@ -270,7 +215,7 @@ struct FakeMTPBackend: MTPBackend, Sendable {
         }
         let data = try Data(contentsOf: source)
         try Self.reportSendingAllOf(data, to: progress)
-        store.replaceContents(of: id, with: .data(data))
+        store.replaceContents(of: id, with: data)
         return try itemValue(for: id)
     }
 
@@ -308,64 +253,6 @@ struct FakeMTPBackend: MTPBackend, Sendable {
         return item
     }
 
-    private static func makeJPEG(seed: Int) -> Data? {
-        let width = 96
-        let height = 64
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
-
-        guard let context = CGContext(
-            data: nil,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: width * 4,
-            space: colorSpace,
-            bitmapInfo: bitmapInfo
-        ) else {
-            return nil
-        }
-
-        let baseHue = CGFloat(seed) * 0.17
-        context.setFillColor(
-            red: 0.12 + baseHue,
-            green: 0.30,
-            blue: 0.72 - baseHue / 2,
-            alpha: 1
-        )
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-
-        context.setFillColor(red: 0.95, green: 0.75 - baseHue, blue: 0.20 + baseHue, alpha: 1)
-        context.fill(CGRect(x: 12 + seed * 5, y: 10, width: 52, height: 28))
-
-        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 0.86)
-        context.fillEllipse(in: CGRect(x: 54 - seed * 3, y: 34, width: 24, height: 24))
-
-        guard let image = context.makeImage(),
-              let output = CFDataCreateMutable(kCFAllocatorDefault, 0),
-              let destination = CGImageDestinationCreateWithData(
-                  output,
-                  "public.jpeg" as CFString,
-                  1,
-                  nil
-              )
-        else {
-            return nil
-        }
-
-        let properties = [kCGImageDestinationLossyCompressionQuality: 0.84] as CFDictionary
-        CGImageDestinationAddImage(destination, image, properties)
-        guard CGImageDestinationFinalize(destination) else {
-            return nil
-        }
-
-        return output as Data
-    }
-}
-
-enum FakeFixtureContents: Sendable {
-    case data(Data)
-    case generationFailed
 }
 
 /// The fixture tree's mutable state, shared by every copy of the struct that
@@ -375,13 +262,13 @@ private final class FakeMTPStore: @unchecked Sendable {
     private let rootItemIDs: [MTPItemID]
     private var itemsByID: [MTPItemID: MTPItem]
     private var childIDsByParent: [MTPItemID: [MTPItemID]]
-    private var contentsByID: [MTPItemID: FakeFixtureContents]
+    private var contentsByID: [MTPItemID: Data]
 
     init(
         items: [MTPItem],
         rootItemIDs: [MTPItemID],
         childIDsByParent: [MTPItemID: [MTPItemID]],
-        contentsByID: [MTPItemID: FakeFixtureContents]
+        contentsByID: [MTPItemID: Data]
     ) {
         itemsByID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
         self.rootItemIDs = rootItemIDs
@@ -401,11 +288,11 @@ private final class FakeMTPStore: @unchecked Sendable {
         lock.withLock { (childIDsByParent[parent] ?? []).compactMap { itemsByID[$0] } }
     }
 
-    func contents(of id: MTPItemID) -> FakeFixtureContents? {
+    func contents(of id: MTPItemID) -> Data? {
         lock.withLock { contentsByID[id] }
     }
 
-    func insert(_ item: MTPItem, in parent: MTPItemID, contents: FakeFixtureContents?) {
+    func insert(_ item: MTPItem, in parent: MTPItemID, contents: Data?) {
         lock.withLock {
             itemsByID[item.id] = item
             childIDsByParent[parent, default: []].append(item.id)
@@ -413,20 +300,14 @@ private final class FakeMTPStore: @unchecked Sendable {
         }
     }
 
-    func replaceContents(of id: MTPItemID, with contents: FakeFixtureContents) {
+    func replaceContents(of id: MTPItemID, with contents: Data) {
         lock.withLock {
             contentsByID[id] = contents
             guard let existing = itemsByID[id] else { return }
-            let size: UInt64?
-            if case .data(let data) = contents {
-                size = UInt64(data.count)
-            } else {
-                size = nil
-            }
             itemsByID[id] = MTPItem(
                 id: existing.id,
                 kind: existing.kind,
-                size: size,
+                size: UInt64(contents.count),
                 modificationDate: Date()
             )
         }

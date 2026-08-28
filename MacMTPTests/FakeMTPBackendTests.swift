@@ -3,32 +3,7 @@ import XCTest
 
 @MainActor
 final class FakeMTPBackendTests: XCTestCase {
-    func testEachFakeDeviceProvidesIndependentContents() async throws {
-        let temporaryDirectory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: temporaryDirectory) }
-
-        var texts: [String] = []
-        var imageData: [Data] = []
-
-        for variant in FakeMTPBackend.Variant.allCases {
-            let backend = FakeMTPBackend(variant: variant)
-            let deviceDirectory = temporaryDirectory.appendingPathComponent(variant.rawValue)
-            let textURL = deviceDirectory.appendingPathComponent("hello.txt")
-            let imageURL = deviceDirectory.appendingPathComponent("IMG_0001.jpg")
-
-            try await backend.fetchContents(of: FakeMTPBackend.FixtureIDs.hello, to: textURL)
-            try await backend.fetchContents(of: FakeMTPBackend.FixtureIDs.image1, to: imageURL)
-
-            texts.append(String(decoding: try Data(contentsOf: textURL), as: UTF8.self))
-            imageData.append(try Data(contentsOf: imageURL))
-        }
-
-        XCTAssertEqual(texts[0], "Hello from Pixel via mac-mtp.\n")
-        XCTAssertEqual(texts[1], "Hello from Samsung Galaxy S24 via mac-mtp.\n")
-        XCTAssertNotEqual(imageData[0], imageData[1])
-    }
-
-    func testHierarchyMatchesPixelFixture() async throws {
+    func testHierarchyMatchesFixture() async throws {
         let backend = FakeMTPBackend()
 
         let roots = try await backend.rootItems()
@@ -200,12 +175,11 @@ final class FakeMTPBackendTests: XCTestCase {
         XCTAssertTrue(progress.isCancelled)
     }
 
-    func testGeneratedJPEGsCanBeDecoded() async throws {
+    func testJPEGFixtureCanBeDecoded() async throws {
         let backend = FakeMTPBackend()
         let temporaryDirectory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: temporaryDirectory) }
 
-        var fetchedData: [Data] = []
         for (index, identifier) in [
             FakeMTPBackend.FixtureIDs.image1,
             FakeMTPBackend.FixtureIDs.image2,
@@ -214,7 +188,6 @@ final class FakeMTPBackendTests: XCTestCase {
             try await backend.fetchContents(of: identifier, to: destination)
 
             let data = try Data(contentsOf: destination)
-            fetchedData.append(data)
             XCTAssertEqual(data.prefix(2), Data([0xff, 0xd8]))
 
             let source = try XCTUnwrap(CGImageSourceCreateWithURL(destination as CFURL, nil))
@@ -224,8 +197,6 @@ final class FakeMTPBackendTests: XCTestCase {
             let item = try await backend.item(for: identifier)
             XCTAssertEqual(item.size, UInt64(data.count))
         }
-
-        XCTAssertNotEqual(fetchedData[0], fetchedData[1])
     }
 
     func testSemanticErrorsAreReported() async throws {

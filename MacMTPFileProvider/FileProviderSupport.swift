@@ -128,8 +128,6 @@ enum FileProviderSupport {
                 return noSuchItem(itemIdentifier)
             case .notAContainer, .contentsUnavailable:
                 return unsupported(backendError.localizedDescription)
-            case .contentGenerationFailed:
-                break
             case .nameInUse:
                 return NSError(
                     domain: NSFileProviderErrorDomain,

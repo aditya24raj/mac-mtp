@@ -208,7 +208,6 @@ enum MTPBackendError: Error, Equatable, Sendable {
     case itemNotFound(MTPItemID)
     case notAContainer(MTPItemID)
     case contentsUnavailable(MTPItemID)
-    case contentGenerationFailed(MTPItemID)
     case deviceUnavailable(String)
     case operationFailed(String)
     /// A name is already taken in the destination container. MTP itself permits
@@ -229,8 +228,6 @@ extension MTPBackendError: LocalizedError {
             "MTP item \(id.rawValue) cannot contain children."
         case .contentsUnavailable(let id):
             "MTP item \(id.rawValue) has no downloadable contents."
-        case .contentGenerationFailed(let id):
-            "Could not generate fake contents for MTP item \(id.rawValue)."
         case .deviceUnavailable(let detail):
             "The MTP device is unavailable. \(detail)"
         case .operationFailed(let detail):
