@@ -164,7 +164,15 @@ packaging step, so distribution is not complete until that archive is bundled.
 6. Open **Mac MTP - <phone>** in Finder and browse a storage.
 
 The app window may be closed while monitoring continues. Explicitly quitting
-the app stops USB monitoring and removes its domains.
+the app stops USB monitoring and removes its domains. On its first launch, Mac
+MTP registers itself to start at login so device detection remains available.
+A login launch starts monitoring without creating a window or Dock icon. The
+user can disable or re-enable automatic startup under **System Settings →
+General → Login Items**; the app never overrides a later change made there.
+Explicitly opening Mac MTP switches it into a normal Dock application and
+creates the main window. Closing its last ordinary window returns the running
+app to background mode and removes its Dock icon without stopping monitoring;
+Command-Q remains the explicit stop-and-clean-up action.
 
 Command-line build:
 

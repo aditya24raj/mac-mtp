@@ -5,9 +5,11 @@ final class TransferWindowAutomationTests: XCTestCase {
     func testWindowOpensWhenADownloadStartsAndClosesWhenEverythingFinishes() {
         var automation = TransferWindowAutomation()
 
+        // Scheduled rather than immediate: a fetch macOS started by itself is
+        // over before the delay elapses, and never puts the panel on screen.
         XCTAssertEqual(
             automation.activityChanged(isTransferring: true, isWindowVisible: false),
-            .show
+            .scheduleShow
         )
         XCTAssertEqual(
             automation.activityChanged(isTransferring: false, isWindowVisible: true),
@@ -52,7 +54,7 @@ final class TransferWindowAutomationTests: XCTestCase {
 
         XCTAssertEqual(
             automation.activityChanged(isTransferring: true, isWindowVisible: false),
-            .show
+            .scheduleShow
         )
     }
 
@@ -133,6 +135,39 @@ final class TransferWindowAutomationTests: XCTestCase {
 
         XCTAssertEqual(
             automation.activityChanged(isTransferring: true, isWindowVisible: false),
+            .scheduleShow
+        )
+    }
+
+    func testAnOpenThatNeverHappenedLeavesNoPanelToClose() {
+        var automation = TransferWindowAutomation()
+        _ = automation.activityChanged(isTransferring: true, isWindowVisible: false)
+
+        // The transfer finished inside the open delay, so the panel never
+        // appeared. Nothing to close, and nothing to hand the front app back
+        // from — this app was never brought forward.
+        automation.showCancelled()
+
+        XCTAssertEqual(
+            automation.activityChanged(isTransferring: false, isWindowVisible: false),
+            .none
+        )
+        XCTAssertFalse(automation.shouldRestorePreviousApp(isWindowFocused: true))
+    }
+
+    func testAFailureInsideTheOpenDelayStillBringsThePanelUp() {
+        var automation = TransferWindowAutomation()
+        _ = automation.activityChanged(isTransferring: true, isWindowVisible: false)
+        automation.showCancelled()
+
+        // A transfer short enough to be silent is not short enough to swallow
+        // its failure: the panel is the only place that reports one.
+        XCTAssertEqual(
+            automation.activityChanged(
+                isTransferring: false,
+                hasUnseenFailure: true,
+                isWindowVisible: false
+            ),
             .show
         )
     }

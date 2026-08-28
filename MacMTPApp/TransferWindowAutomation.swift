@@ -9,9 +9,12 @@ import Foundation
 struct TransferWindowAutomation: Equatable {
     enum Command: Equatable {
         case none
-        /// Bring the window up; the transfer that follows did not ask for it
-        /// to stay.
+        /// Bring the window up now, without waiting out `openDelay`. Only for
+        /// something the panel has to say rather than progress it is showing.
         case show
+        /// A transfer started. Bring the window up if it is still running once
+        /// `openDelay` has passed.
+        case scheduleShow
         /// Everything finished. Close after a pause long enough to read the
         /// result.
         case scheduleClose
@@ -24,6 +27,24 @@ struct TransferWindowAutomation: Equatable {
     /// panel would close and reopen once per file. This is long enough to ride
     /// over that gap and short enough to read as immediate.
     static let closeDelay: TimeInterval = 0.75
+
+    /// How long a transfer has to keep running before the panel opens for it.
+    ///
+    /// `fetchContents` is not only called for copies someone asked for. macOS
+    /// materializes a file whenever anything reads it, and a sandboxed app
+    /// re-resolving a security-scoped bookmark to a file on the phone does
+    /// exactly that on every reconnect — measured as `ScopedBookmarkAgent`
+    /// reading a 6.5 KB file that was served in 33 ms, with the panel appearing
+    /// over whatever was in front and nobody having asked for anything. Those
+    /// fetches are over before this elapses. A copy someone started is not:
+    /// even a small file on a busy phone spends longer than this waiting for
+    /// the first byte, which is the case the panel exists for.
+    ///
+    /// Deliberately not a size threshold. Size is known before the transfer
+    /// starts and would be the cheaper test, but it answers the wrong
+    /// question — a small file can take seconds, and this panel is about the
+    /// wait, not the bytes.
+    static let openDelay: TimeInterval = 1.0
 
     private(set) var isAutoOpened = false
     /// Set when the window is closed with a transfer still running, and cleared
@@ -58,7 +79,7 @@ struct TransferWindowAutomation: Equatable {
 
         guard !isDismissedForThisRun else { return .none }
         isAutoOpened = true
-        return .show
+        return .scheduleShow
     }
 
     /// Whether closing the window now should hand the front app back to
@@ -75,6 +96,13 @@ struct TransferWindowAutomation: Equatable {
     mutating func windowClosed(whileTransferring: Bool) {
         isAutoOpened = false
         isDismissedForThisRun = whileTransferring
+    }
+
+    /// A scheduled open that never happened, because everything finished
+    /// inside `openDelay`. The window was never the automation’s, so it must
+    /// not be counted as one it opened.
+    mutating func showCancelled() {
+        isAutoOpened = false
     }
 
     /// Opening the window by hand takes it out of the automation's hands: it

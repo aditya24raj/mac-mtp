@@ -23,6 +23,7 @@ final class TransferWindowController: NSObject, ObservableObject, NSWindowDelega
     private var automation = TransferWindowAutomation()
     private var cancellables: Set<AnyCancellable> = []
     private var pendingClose: DispatchWorkItem?
+    private var pendingShow: DispatchWorkItem?
     private var pendingShrink: DispatchWorkItem?
     private var isTransferring = false
     private var hosting: NSHostingController<TransferWindowContent>?
@@ -83,11 +84,20 @@ final class TransferWindowController: NSObject, ObservableObject, NSWindowDelega
     func showOnRequest() {
         automation.windowOpenedByPerson()
         cancelPendingClose()
+        cancelPendingShow()
         present()
     }
 
     private func activityChanged(isTransferring: Bool) {
         self.isTransferring = isTransferring
+        // Everything finished before the panel was due to open, so it never
+        // opens: this is the whole point of the delay, and the transfer it was
+        // scheduled for is already over. Told to the automation as well, which
+        // would otherwise go on believing it owns a window that never appeared.
+        if !isTransferring, pendingShow != nil {
+            cancelPendingShow()
+            automation.showCancelled()
+        }
         switch automation.activityChanged(
             isTransferring: isTransferring,
             hasUnseenFailure: !(monitor?.unseenFailures.isEmpty ?? true),
@@ -95,7 +105,11 @@ final class TransferWindowController: NSObject, ObservableObject, NSWindowDelega
         ) {
         case .show:
             cancelPendingClose()
+            cancelPendingShow()
             present()
+        case .scheduleShow:
+            cancelPendingClose()
+            scheduleShow()
         case .scheduleClose:
             scheduleClose()
         case .cancelClose:
@@ -220,6 +234,29 @@ final class TransferWindowController: NSObject, ObservableObject, NSWindowDelega
         window.setFrame(frame, display: true)
     }
 
+    /// Opens the panel only if the transfer that asked for it is still running
+    /// when `openDelay` is up. See that constant for what is being kept off the
+    /// screen.
+    private func scheduleShow() {
+        guard pendingShow == nil, window?.isVisible != true else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            pendingShow = nil
+            guard isTransferring else { return }
+            present()
+        }
+        pendingShow = work
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + TransferWindowAutomation.openDelay,
+            execute: work
+        )
+    }
+
+    private func cancelPendingShow() {
+        pendingShow?.cancel()
+        pendingShow = nil
+    }
+
     private func scheduleShrink() {
         guard pendingShrink == nil else { return }
         let work = DispatchWorkItem { [weak self] in
@@ -284,6 +321,9 @@ final class TransferWindowController: NSObject, ObservableObject, NSWindowDelega
     nonisolated func windowWillClose(_ notification: Notification) {
         MainActor.assumeIsolated {
             cancelPendingClose()
+            // A panel dismissed by hand must not be reopened a moment later by
+            // an open that was already in flight when it was closed.
+            cancelPendingShow()
             // The same hand-back the timed close performs, for the panel that
             // is closed by hand instead: a panel that auto-opened for a copy
             // put this app in front only because it was clicked, and closing
