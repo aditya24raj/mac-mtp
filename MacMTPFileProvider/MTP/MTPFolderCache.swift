@@ -161,9 +161,7 @@ final class MTPFolderCache: @unchecked Sendable {
     /// listings are filed under no longer name anything.
     func removeSubtree(at folder: MTPItemID) {
         lock.withLock {
-            let affected = listingsByFolder.keys.filter {
-                $0 == folder || $0.isDescendant(of: folder)
-            }
+            let affected = listingsByFolder.keys.filter { $0.isAtOrBelow(folder) }
             for key in affected {
                 listingsByFolder.removeValue(forKey: key)
             }

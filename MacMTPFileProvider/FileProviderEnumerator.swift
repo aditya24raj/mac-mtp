@@ -106,7 +106,7 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
         // slice of a folder already read, so anything else is the system taking
         // its time to come back. Splitting the two is what keeps tuning honest.
         let entry = DispatchTime.now()
-        let idle = remainders.idleMilliseconds(before: entry)
+        let idle = remainders.pacing.idleMilliseconds(before: entry)
 
         // An anchor from an older build describes a snapshot this provider can
         // no longer reason about; reporting "no changes" would strand Finder on
@@ -171,7 +171,7 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
                     upTo: self?.nextAnchor(after: sequence) ?? Self.encode(sequence + 1),
                     moreComing: !remainders.isEmpty
                 )
-                remainders.recordBatchCompletion()
+                remainders.pacing.recordBatchCompletion()
             } catch is CancellationError {
                 ProviderLog.enumeration.debug(
                     "Cancelled change enumeration for \(containerIdentifier.rawValue, privacy: .public)"
@@ -188,7 +188,7 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
                     upTo: self?.nextAnchor(after: sequence) ?? Self.encode(sequence + 1),
                     moreComing: !remainders.isEmpty
                 )
-                remainders.recordBatchCompletion()
+                remainders.pacing.recordBatchCompletion()
             }
         }
         token.install(task)

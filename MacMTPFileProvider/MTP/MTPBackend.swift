@@ -78,6 +78,18 @@ protocol MTPBackend: Sendable {
     /// inherits a no-op, which is honest — it never calls back rather than
     /// calling back with nothing.
     func observeChanges(_ handler: @escaping @Sendable (Set<MTPItemID>) -> Void)
+
+    /// Why this backend refuses a write it cannot perform, for `operation`
+    /// named as a gerund — "creating folders".
+    ///
+    /// The one thing the two non-device backends disagree about, and the
+    /// disagreement reaches the user: a backend that does not implement writes
+    /// answers `writeUnsupported`, which macOS reads as settled and stops
+    /// retrying, while one whose phone is simply not reachable answers
+    /// `deviceUnavailable`, which is worth trying again once the phone is
+    /// unlocked. Naming it here is what keeps the five write defaults below
+    /// from being written out a second time just to change their error.
+    func writeRejection(for operation: String) -> MTPBackendError
 }
 
 extension MTPBackend {
@@ -90,12 +102,14 @@ extension MTPBackend {
         .none
     }
 
-    // Read-only backends inherit these. `writeUnsupported` is deliberately
-    // distinct from a failed write: the extension turns it into a "the provider
-    // does not do this" answer that stops macOS from retrying, where a failure
-    // is retried.
+    func writeRejection(for operation: String) -> MTPBackendError {
+        .writeUnsupported(operation)
+    }
+
+    // Read-only backends inherit these, each failing with whatever
+    // `writeRejection(for:)` says this backend's reason is.
     func createFolder(named name: String, in parent: MTPItemID) async throws -> MTPItem {
-        throw MTPBackendError.writeUnsupported("creating folders")
+        throw writeRejection(for: "creating folders")
     }
 
     func createFile(
@@ -104,11 +118,11 @@ extension MTPBackend {
         from source: URL,
         progress: MTPTransferProgress?
     ) async throws -> MTPItem {
-        throw MTPBackendError.writeUnsupported("uploading files")
+        throw writeRejection(for: "uploading files")
     }
 
     func deleteItem(_ id: MTPItemID, recursive: Bool) async throws {
-        throw MTPBackendError.writeUnsupported("deleting items")
+        throw writeRejection(for: "deleting items")
     }
 
     func moveItem(
@@ -116,7 +130,7 @@ extension MTPBackend {
         toParent parent: MTPItemID,
         named name: String
     ) async throws -> MTPItem {
-        throw MTPBackendError.writeUnsupported("renaming and moving items")
+        throw writeRejection(for: "renaming and moving items")
     }
 
     func replaceContents(
@@ -124,7 +138,7 @@ extension MTPBackend {
         from source: URL,
         progress: MTPTransferProgress?
     ) async throws -> MTPItem {
-        throw MTPBackendError.writeUnsupported("changing file contents")
+        throw writeRejection(for: "changing file contents")
     }
 
     func thumbnail(for id: MTPItemID) async throws -> Data? { nil }
@@ -262,31 +276,10 @@ struct UnavailableMTPBackend: MTPBackend, Sendable {
     // Explicitly a device problem rather than the protocol's default "this
     // provider does not do writes". The distinction reaches the user: an
     // unavailable device is worth retrying once the phone is unlocked, and
-    // macOS only retries the transient one.
-    func createFolder(named name: String, in parent: MTPItemID) async throws -> MTPItem {
-        throw error
-    }
-
-    func createFile(
-        named name: String,
-        in parent: MTPItemID,
-        from source: URL,
-        progress: MTPTransferProgress?
-    ) async throws -> MTPItem { throw error }
-
-    func deleteItem(_ id: MTPItemID, recursive: Bool) async throws { throw error }
-
-    func moveItem(
-        _ id: MTPItemID,
-        toParent parent: MTPItemID,
-        named name: String
-    ) async throws -> MTPItem { throw error }
-
-    func replaceContents(
-        of id: MTPItemID,
-        from source: URL,
-        progress: MTPTransferProgress?
-    ) async throws -> MTPItem { throw error }
+    // macOS only retries the transient one. Saying it once here is what the
+    // protocol's `writeRejection(for:)` exists for — the five write methods
+    // themselves are inherited.
+    func writeRejection(for operation: String) -> MTPBackendError { error }
 
     private var error: MTPBackendError { .deviceUnavailable(detail) }
 }

@@ -27,8 +27,11 @@ final class FolderRemainderQueue: @unchecked Sendable {
     }
 
     private let lock = NSLock()
-    private var lastBatchCompletion: DispatchTime?
     private var debtsByFolder: [MTPItemID: Debt] = [:]
+    /// How fast the system is coming back for batches, which is measured
+    /// rather than acted on. Kept here only because a fill starting is
+    /// something this queue can see and the enumerator cannot.
+    let pacing = FillPacing()
     /// Folders are topped up oldest-first so that a second folder opened during
     /// a long fill still starts arriving instead of queueing behind all of it.
     private var order: [MTPItemID] = []
@@ -44,12 +47,10 @@ final class FolderRemainderQueue: @unchecked Sendable {
     /// is therefore the authority on both halves.
     func arm(_ folder: MTPItemID, resumeAt: Int?, needsRefresh: Bool = false) {
         lock.withLock {
-            // Nothing was owed, so no batch is pending and whatever the last
-            // one finished at belongs to a fill that is over. Carrying it made
-            // the first batch of a new folder report the gap since the previous
-            // folder as though the system had stalled for seven seconds.
+            // Nothing was owed, so no batch is pending: a fill is starting
+            // rather than continuing.
             if order.isEmpty {
-                lastBatchCompletion = nil
+                pacing.reset()
             }
             let debt = Debt(resumeAt: resumeAt, needsRefresh: needsRefresh)
             guard !debt.isSettled else {
@@ -78,7 +79,7 @@ final class FolderRemainderQueue: @unchecked Sendable {
     func armRefresh(_ folder: MTPItemID) {
         lock.withLock {
             if order.isEmpty {
-                lastBatchCompletion = nil
+                pacing.reset()
             }
             var debt = debtsByFolder[folder] ?? Debt(resumeAt: nil, needsRefresh: false)
             debt.needsRefresh = true
@@ -124,24 +125,8 @@ final class FolderRemainderQueue: @unchecked Sendable {
         lock.withLock {
             debtsByFolder.removeAll()
             order.removeAll()
-            lastBatchCompletion = nil
         }
-    }
-
-    /// How long the system took to come back after the last batch handed off,
-    /// or `nil` at the start of a fill.
-    ///
-    /// This lives here rather than on an enumerator because the system does not
-    /// keep one alive across a fill: held per instance it read as the start of
-    /// a fill every single time.
-    func idleMilliseconds(before entry: DispatchTime) -> Int? {
-        lock.withLock {
-            lastBatchCompletion.map { entry.milliseconds(since: $0) }
-        }
-    }
-
-    func recordBatchCompletion() {
-        lock.withLock { lastBatchCompletion = .now() }
+        pacing.reset()
     }
 
     private func requeueLocked(_ folder: MTPItemID, debt: Debt) {

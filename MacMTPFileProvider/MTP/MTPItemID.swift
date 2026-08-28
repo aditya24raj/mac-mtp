@@ -114,6 +114,16 @@ struct MTPItemID: RawRepresentable, Codable, Hashable, Sendable, CustomStringCon
         return components.starts(with: ancestor.components)
     }
 
+    /// Whether this item is `ancestor` itself or sits below it.
+    ///
+    /// The test every subtree operation wants: deleting a folder takes the
+    /// folder with it, and so does moving one. Spelled out at each call site as
+    /// `$0 == id || $0.isDescendant(of: id)` it is one `==` away from a cache
+    /// that keeps a listing filed under a path nothing occupies any more.
+    func isAtOrBelow(_ ancestor: MTPItemID) -> Bool {
+        self == ancestor || isDescendant(of: ancestor)
+    }
+
     /// This identifier with `oldAncestor` replaced by `newAncestor`, for
     /// rewriting the paths below a folder that was renamed or moved. Returns
     /// `nil` when this item is not below `oldAncestor`.

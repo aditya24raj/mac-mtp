@@ -169,7 +169,7 @@ final class MTPMetadataCache: @unchecked Sendable {
             // The keys are collected before anything is removed: this walks the
             // whole snapshot, and mutating the dictionary under its own key
             // sequence is not defined.
-            let affected = itemsByID.keys.filter { $0 == id || $0.isDescendant(of: id) }
+            let affected = itemsByID.keys.filter { $0.isAtOrBelow(id) }
             for key in affected where !rootIDs.contains(key) {
                 itemsByID.removeValue(forKey: key)
                 useOrderByID.removeValue(forKey: key)
@@ -183,7 +183,7 @@ final class MTPMetadataCache: @unchecked Sendable {
     /// already learned about them.
     func moveSubtree(from oldID: MTPItemID, to newID: MTPItemID) {
         lock.withLock {
-            let affected = itemsByID.keys.filter { $0 == oldID || $0.isDescendant(of: oldID) }
+            let affected = itemsByID.keys.filter { $0.isAtOrBelow(oldID) }
             for key in affected {
                 guard let item = itemsByID.removeValue(forKey: key) else { continue }
                 useOrderByID.removeValue(forKey: key)

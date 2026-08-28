@@ -15,7 +15,9 @@ final class DeviceDomainController: ObservableObject {
 
     private static let logger = AppLog.domains
 
-    private var isSynchronizingRealDevices = false
+    /// Everything that touches a File Provider domain goes through this, in
+    /// the order it was asked for. See SerialGate for why it is not a flag.
+    private let domainOperations = SerialGate()
     private var pendingRealDevices: [MTPDeviceDescriptor]?
     private var isTerminating = false
 
@@ -27,17 +29,6 @@ final class DeviceDomainController: ObservableObject {
         resettingRealDeviceIDs.contains(device.stableID)
     }
 
-    /// Waits out an in-flight reconciliation. Returns `false` if one is still
-    /// running after a few seconds, which means something is wedged and the
-    /// caller should report that rather than wait indefinitely.
-    private func waitForRealDeviceSynchronization() async -> Bool {
-        for _ in 0..<50 {
-            guard isSynchronizingRealDevices else { return true }
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        return !isSynchronizingRealDevices
-    }
-
     func synchronizeRealDevices(_ discoveredDevices: [MTPDeviceDescriptor]) async {
         // A quit is already tearing every domain down. Reconciling now would
         // re-add the phone that teardown is in the middle of removing.
@@ -47,13 +38,15 @@ final class DeviceDomainController: ObservableObject {
         // suspend this actor, so an unplug can arrive while an earlier add is
         // still running. Dropping that snapshot leaves a stale Finder entry.
         pendingRealDevices = discoveredDevices
-        guard !isSynchronizingRealDevices else { return }
-        isSynchronizingRealDevices = true
-        defer { isSynchronizingRealDevices = false }
 
-        while let devices = pendingRealDevices, !isTerminating {
-            pendingRealDevices = nil
-            await reconcileRealDevices(devices)
+        // The loop is what makes repeated scans collapse: a turn that starts
+        // after several have queued reconciles once, against the newest list,
+        // and the turns behind it find the slot empty and do nothing.
+        await domainOperations.run { [self] in
+            while let devices = pendingRealDevices, !isTerminating {
+                pendingRealDevices = nil
+                await reconcileRealDevices(devices)
+            }
         }
     }
 
@@ -69,43 +62,42 @@ final class DeviceDomainController: ObservableObject {
         isTerminating = true
         pendingRealDevices = nil
 
-        // A discovery scan may own the domain operations right now. Its loop
-        // checks `isTerminating`, so this waits out at most one reconcile.
-        _ = await waitForRealDeviceSynchronization()
-        isSynchronizingRealDevices = true
-        defer { isSynchronizingRealDevices = false }
+        // A discovery scan may be reconciling right now. Its loop checks
+        // `isTerminating`, which is already set, so this waits out at most one
+        // reconcile before taking its turn.
+        await domainOperations.run { [self] in
+            do {
+                let domains = try await NSFileProviderManager.domains()
+                for domain in domains {
+                    _ = try await NSFileProviderManager.remove(domain, mode: .removeAll)
+                    Self.logger.info(
+                        "Removed domain \(domain.identifier.rawValue, privacy: .public) on quit"
+                    )
+                }
+                // A metadata snapshot only exists to answer `enumerator(for:)`
+                // synchronously after macOS relaunches the extension, which happens
+                // while a domain is alive. With the domains gone nothing can ask
+                // for one again, and keeping it means the next launch decodes
+                // metadata describing a phone that may have changed while the app
+                // was closed. Measured with a Finder window left open on a folder:
+                // after the domains are removed and re-added, macOS asks only for
+                // the working set and the root, never for the folder's identifier.
+                let registry = try? MTPDeviceRegistry.live()
+                try? registry?.removeAllMetadata()
+                // The saved descriptors carry the phone's serial number, and with
+                // every domain gone there is nothing left to resolve one for. The
+                // next launch rescans USB and writes whatever is actually there.
+                try? registry?.removeAllDevices()
 
-        do {
-            let domains = try await NSFileProviderManager.domains()
-            for domain in domains {
-                _ = try await NSFileProviderManager.remove(domain, mode: .removeAll)
-                Self.logger.info(
-                    "Removed domain \(domain.identifier.rawValue, privacy: .public) on quit"
+                registeredRealDeviceIDs = []
+                Self.logger.info("Removed \(domains.count) domain(s) on quit")
+            } catch {
+                // Nothing can be surfaced during termination, so the log is the
+                // only record that a Location may have survived the quit.
+                Self.logger.error(
+                    "Could not remove domains on quit: \(error.localizedDescription, privacy: .public)"
                 )
             }
-            // A metadata snapshot only exists to answer `enumerator(for:)`
-            // synchronously after macOS relaunches the extension, which happens
-            // while a domain is alive. With the domains gone nothing can ask
-            // for one again, and keeping it means the next launch decodes
-            // metadata describing a phone that may have changed while the app
-            // was closed. Measured with a Finder window left open on a folder:
-            // after the domains are removed and re-added, macOS asks only for
-            // the working set and the root, never for the folder's identifier.
-            let registry = try? MTPDeviceRegistry.live()
-            try? registry?.removeAllMetadata()
-            // The saved descriptors carry the phone's serial number, and with
-            // every domain gone there is nothing left to resolve one for. The
-            // next launch rescans USB and writes whatever is actually there.
-            try? registry?.removeAllDevices()
-
-            registeredRealDeviceIDs = []
-            Self.logger.info("Removed \(domains.count) domain(s) on quit")
-        } catch {
-            // Nothing can be surfaced during termination, so the log is the
-            // only record that a Location may have survived the quit.
-            Self.logger.error(
-                "Could not remove domains on quit: \(error.localizedDescription, privacy: .public)"
-            )
         }
     }
 
@@ -118,18 +110,21 @@ final class DeviceDomainController: ObservableObject {
     /// recognisable from its identifier alone, so this is safe to run before
     /// the first USB scan.
     func removeStaleDomains() async {
-        do {
-            for domain in try await NSFileProviderManager.domains() where !Self.isCurrent(domain) {
-                _ = try await NSFileProviderManager.remove(domain, mode: .removeAll)
-                Self.logger.info(
-                    "Removed stale domain \(domain.identifier.rawValue, privacy: .public)"
+        await domainOperations.run { [self] in
+            do {
+                for domain in try await NSFileProviderManager.domains()
+                where !Self.isCurrent(domain) {
+                    _ = try await NSFileProviderManager.remove(domain, mode: .removeAll)
+                    Self.logger.info(
+                        "Removed stale domain \(domain.identifier.rawValue, privacy: .public)"
+                    )
+                }
+            } catch {
+                // A leftover Location is cosmetic, and the next launch tries again.
+                Self.logger.error(
+                    "Could not sweep stale domains: \(error.localizedDescription, privacy: .public)"
                 )
             }
-        } catch {
-            // A leftover Location is cosmetic, and the next launch tries again.
-            Self.logger.error(
-                "Could not sweep stale domains: \(error.localizedDescription, privacy: .public)"
-            )
         }
     }
 
@@ -239,12 +234,14 @@ final class DeviceDomainController: ObservableObject {
     /// logged rather than surfaced.
     func ensurePlaceholderDomain() async {
         guard !isTerminating else { return }
-        do {
-            try await NSFileProviderManager.add(Self.makePlaceholderDomain())
-        } catch {
-            Self.logger.error(
-                "Could not register the placeholder domain: \(error.localizedDescription, privacy: .public)"
-            )
+        await domainOperations.run { [self] in
+            do {
+                try await NSFileProviderManager.add(Self.makePlaceholderDomain())
+            } catch {
+                Self.logger.error(
+                    "Could not register the placeholder domain: \(error.localizedDescription, privacy: .public)"
+                )
+            }
         }
     }
 
@@ -253,44 +250,38 @@ final class DeviceDomainController: ObservableObject {
         resettingRealDeviceIDs.insert(device.stableID)
         defer { resettingRealDeviceIDs.remove(device.stableID) }
 
-        // A discovery scan reconciles on every USB hotplug event and may own
-        // the domain operations right now. Waiting keeps the button honest
-        // instead of dropping the click.
-        guard await waitForRealDeviceSynchronization() else {
-            realDeviceErrorMessage =
-                "Finder domains are busy syncing. Try Reset Finder again in a moment."
-            return
-        }
-        isSynchronizingRealDevices = true
-        defer { isSynchronizingRealDevices = false }
+        // A discovery scan reconciles on every USB hotplug event and may be
+        // running right now. Taking a turn behind it keeps the button honest
+        // instead of dropping the click; the row shows "Resetting…" meanwhile.
+        await domainOperations.run { [self] in
+            do {
+                let registry = try MTPDeviceRegistry.live()
+                var devices = try registry.loadDevices()
+                if let index = devices.firstIndex(where: { $0.stableID == device.stableID }) {
+                    devices[index] = device
+                } else {
+                    devices.append(device)
+                }
+                try registry.saveDevices(devices.filter { $0.availability == .ready })
 
-        do {
-            let registry = try MTPDeviceRegistry.live()
-            var devices = try registry.loadDevices()
-            if let index = devices.firstIndex(where: { $0.stableID == device.stableID }) {
-                devices[index] = device
-            } else {
-                devices.append(device)
+                let domains = try await NSFileProviderManager.domains()
+                for domain in domains where domain.identifier.rawValue == device.domainIdentifierRawValue {
+                    _ = try await NSFileProviderManager.remove(domain, mode: .removeAll)
+                }
+                // Reset Finder already discards the replica with `.removeAll`.
+                // Keeping the metadata snapshot across that would make the reset
+                // partial in the one way a person asking for it would not expect.
+                try? registry.removeMetadata(forStableID: device.stableID)
+                try await addDomain(for: device)
+                try await refreshRegisteredRealDevices()
+                realDeviceErrorMessage = nil
+                Self.logger.info("Reset Finder domain for \(device.displayName, privacy: .public)")
+            } catch {
+                realDeviceErrorMessage = error.localizedDescription
+                Self.logger.error(
+                    "Could not reset Finder domain: \(error.localizedDescription, privacy: .public)"
+                )
             }
-            try registry.saveDevices(devices.filter { $0.availability == .ready })
-
-            let domains = try await NSFileProviderManager.domains()
-            for domain in domains where domain.identifier.rawValue == device.domainIdentifierRawValue {
-                _ = try await NSFileProviderManager.remove(domain, mode: .removeAll)
-            }
-            // Reset Finder already discards the replica with `.removeAll`.
-            // Keeping the metadata snapshot across that would make the reset
-            // partial in the one way a person asking for it would not expect.
-            try? registry.removeMetadata(forStableID: device.stableID)
-            try await addDomain(for: device)
-            try await refreshRegisteredRealDevices()
-            realDeviceErrorMessage = nil
-            Self.logger.info("Reset Finder domain for \(device.displayName, privacy: .public)")
-        } catch {
-            realDeviceErrorMessage = error.localizedDescription
-            Self.logger.error(
-                "Could not reset Finder domain: \(error.localizedDescription, privacy: .public)"
-            )
         }
     }
 
