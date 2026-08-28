@@ -9,98 +9,14 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         subsystem: "dev.macmtp.prototype",
         category: "mtp-backend"
     )
-    /// The smallest folder read with one bulk property query rather than one
-    /// metadata request per child.
-    ///
-    /// Per-object metadata costs a USB transaction per child on the one
-    /// serialized queue, so the crossover is wherever the bulk read's fixed
-    /// cost stops being worth avoiding. That fixed cost is now a single
-    /// transaction — the shim asks for every property at once, and layout
-    /// verification happens once per device rather than once per folder — which
-    /// puts the crossover at two or three children rather than the hundred this
-    /// was set to when a bulk read cost seven transactions. Eight leaves room
-    /// for the verification a device's first bulk folder still pays.
-    private static let bulkFolderThreshold = 8
-    /// The folder size above which a bulk result may be a few objects short and
-    /// still be trusted. Below it, re-reading the folder per object is cheap
-    /// enough that nothing has to be assumed.
-    private static let bulkMissingToleranceFloor = 100
     /// The parent handle MTP uses for objects sitting directly in a storage.
     private static let rootParentHandle = UInt32.max
-    /// How long a folder read stays good enough to answer a fresh enumeration
-    /// without owing the device a re-read.
-    ///
-    /// Opening one folder makes Finder start several enumerations seconds
-    /// apart, and re-reading for each cost about 800 ms per pass on a
-    /// 3810-item folder — work that then delayed thumbnails behind it on the
-    /// single USB queue. A window collapses that burst into one read while
-    /// still picking up photos taken during a long connection.
-    ///
-    /// What this no longer decides is whether anyone waits. A folder past the
-    /// window is still served from what was already read, and the re-read is
-    /// owed back through the change feed, so the window now sets how out of
-    /// date a folder may be before USB is spent correcting it rather than how
-    /// often opening one blocks. Twenty seconds made a browsing session re-read
-    /// the same folders over and over for that reason; a minute is the same
-    /// trade priced for what it now buys.
-    private static let listingFreshnessWindow: TimeInterval = 60
-    /// How often the device's own events are collected.
-    ///
-    /// Pure detection latency: the poll submits no USB traffic, it only lets
-    /// libusb hand over an interrupt transfer that has already completed, and
-    /// it costs about a millisecond of the lane. At one second it was adding up
-    /// to a second of delay to a photo appearing for no reason but the tick, so
-    /// it matches the standalone harness instead, which ran at this rate
-    /// against the same phone with nothing to show for it either way. Four
-    /// wake-ups a second on a lane that is idle whenever nobody is browsing.
-    private static let eventPollInterval: TimeInterval = 0.25
-    /// How long to wait before re-reading a folder whose device-driven re-read
-    /// found nothing.
-    ///
-    /// A new object is not enumerable the instant the device announces it.
-    /// Measured on a Pixel 6a, a capture sends `ObjectAdded` for the camera's
-    /// pending file, withdraws it, and adds the republished one two to six
-    /// seconds later; a folder read on the first of those reports nothing
-    /// changed, because the object it is about cannot be listed yet.
-    ///
-    /// A fixed settle window in front of every refresh was tried first and is
-    /// worth knowing about before anyone reaches for one again. Three seconds
-    /// measured 4.8 s from first event to the photo being reported when the
-    /// republish landed after the window and 8.9 s when it landed inside,
-    /// against 7.9 s for no window at all. One and a half seconds measured
-    /// 10.5 s — worse than either — because the window expired between the two
-    /// adds and the folder was read twice with the useless read first. The
-    /// window could not be tuned because what it had to outlast was the phone's
-    /// timing, which varies by a factor of three.
-    ///
-    /// So the wait moved behind the read instead of in front of it. The first
-    /// event refreshes immediately, and only a refresh that *found nothing*
-    /// waits. That way the case where the object is already enumerable pays no
-    /// wait at all, and the case where it is not pays the same wait as before.
-    ///
-    /// It is also a correctness fix rather than only a speed one. A change that
-    /// produces a single event — anything that is not a camera republishing its
-    /// own file — used to be lost outright if the object was not yet listable
-    /// when that one event arrived, because nothing was coming behind it to try
-    /// again.
-    private static let eventRetryDelay: TimeInterval = 3
-    /// The most additions attributed to folders one at a time before the batch
-    /// is treated as too large to itemise.
-    ///
-    /// Attribution asks the device where each new object went, one round trip
-    /// each, and it happens inside the same queue slot as the poll. A burst
-    /// would otherwise hold that slot for as long as it took to itemise, ahead
-    /// of the previews sharing the lane. Past this it is both cheaper and more
-    /// useful to re-read every cached folder, which is what a burst means
-    /// anyway.
-    private static let maximumAttributedAdditions = 32
 
     private let cache: MTPMetadataCache
-    private let listings = MTPDirectoryListingCache()
-    private let inFlightListings = MTPListingCoordinator()
+    private let listings = MTPFolderCache()
     private let bulkMetadata = MTPBulkMetadataSupport()
     private let thumbnailPolicy = MTPThumbnailPolicy()
-    private let session: LibMTPDeviceSession
+    private let session: MTPDeviceSession
     private let storageIDs: Set<UInt32>
     private let storageRoots: [UInt32: MTPItemID]
     private let eventReader: LibMTPEventReader
@@ -115,7 +31,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
     private var pollCount = 0
 
     init(device: MTPDeviceDescriptor, metadataSnapshotURL: URL) {
-        session = LibMTPDeviceSession(device: device)
+        session = MTPDeviceSession(device: device)
         storageIDs = Set(device.storages.map(\.id))
         storageRoots = Dictionary(
             device.storages.map { ($0.id, MTPItemID(storageID: $0.id)) },
@@ -152,7 +68,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         // device handle rather than to this instance, and another instance in
         // this process may already be using it.
         // Only in-memory browse state is dropped. The MTP handle stays open for
-        // the life of the process; see MTPDeviceHandleRegistry.
+        // the life of the process; see MTPDeviceSession.
         listings.removeAll()
     }
 
@@ -164,8 +80,8 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
             guard eventPump == nil else { return false }
             let timer = DispatchSource.makeTimerSource(queue: eventPumpQueue)
             timer.schedule(
-                deadline: .now() + Self.eventPollInterval,
-                repeating: Self.eventPollInterval
+                deadline: .now() + MTPTuning.eventPollInterval,
+                repeating: MTPTuning.eventPollInterval
             )
             timer.setEventHandler { [weak self] in
                 guard let self else { return }
@@ -176,7 +92,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         }
         guard shouldStart else { return }
         eventLock.withLock { eventPump }?.resume()
-        Self.logger.info("Listening for device events every \(Self.eventPollInterval, privacy: .public) s")
+        Self.logger.info("Listening for device events every \(MTPTuning.eventPollInterval, privacy: .public) s")
     }
 
     /// Collects whatever the device has said since the last tick.
@@ -198,16 +114,8 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
             // whatever is in flight all over again, and with a folder re-read
             // in front of it that is seconds, paid twice, for one tick.
             //
-            // Deferrable, and that was tested rather than assumed. A capture's
-            // two `ObjectAdded` events are 2.0 s apart measured by a standalone
-            // harness and 6.0 s apart as seen from here, which looked like this
-            // poll waiting behind the previews and re-reads that share its
-            // lane. Moving it to the interactive lane changed neither number:
-            // 5.98 s against 6.0 s, and 4.8 s from first event to the photo
-            // being reported either way. The gap is the phone's — most likely
-            // its own media processing under the load of serving a folder — so
-            // the interactive lane bought nothing and this stays where work
-            // nobody is waiting on belongs.
+            // Deferrable, and that was measured rather than assumed — see
+            // Docs/Measurements.md#event-poll-lane.
             // Which handles a cached listing can already name. Gathered out
             // here so the block below can tell, without a lock, whether an
             // added object needs the device walked for its parent.
@@ -226,7 +134,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
                 let handles: [UInt32] = batch.events.compactMap {
                     if case .objectAdded(let handle) = $0 { handle } else { nil }
                 }
-                guard handles.count <= Self.maximumAttributedAdditions else {
+                guard handles.count <= MTPTuning.maximumAttributedAdditions else {
                     return CollectedEvents(batch: batch, added: [], tooMany: true)
                 }
                 return CollectedEvents(
@@ -356,7 +264,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
             of: folder,
             foundChanges: foundChanges
         ) else { return }
-        eventPumpQueue.asyncAfter(deadline: .now() + Self.eventRetryDelay) {
+        eventPumpQueue.asyncAfter(deadline: .now() + MTPTuning.eventRetryDelay) {
             [weak self] in
             self?.retryRefresh(of: folder, ifGenerationIs: retryGeneration)
         }
@@ -390,7 +298,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
     private func reportHealthPeriodically() {
         let shouldReport: Bool = eventLock.withLock {
             pollCount += 1
-            return pollCount % Self.pollsPerHealthReport == 0
+            return pollCount % MTPTuning.pollsPerHealthReport == 0
         }
         guard shouldReport else { return }
         let health = eventReader.health
@@ -407,13 +315,6 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         case .storageChanged: "storage changed"
         }
     }
-
-    /// How far up a parent chain to walk before giving up. A storage root is
-    /// two or three levels above anything a camera writes; a longer chain than
-    /// this means the device is answering in a way this cannot make sense of.
-    private static let maximumParentWalk = 12
-    /// One health line a minute at the 250 ms poll rate.
-    private static let pollsPerHealthReport = 240
 
     /// Asks the device where each new object went. Must run on the USB queue.
     ///
@@ -467,7 +368,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         guard let root = storageRoots[storageID] else { return nil }
         var components: [String] = []
         var current = handle
-        for _ in 0..<maximumParentWalk {
+        for _ in 0..<MTPTuning.maximumParentWalk {
             if current == MTPEventFolderResolution.rootParentHandle
                 || current == rootParentHandle {
                 return MTPItemID(
@@ -501,10 +402,6 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         cache.rootItems()
     }
 
-    func children(of itemID: MTPItemID) async throws -> [MTPItem] {
-        try await listing(of: itemID).items
-    }
-
     func childrenPage(
         of itemID: MTPItemID,
         offset: Int,
@@ -520,18 +417,18 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         // Continuation pages keep serving that same snapshot, so only the page
         // that starts an enumeration can report the debt.
         let snapshot = try await listing(of: itemID)
-        let items = snapshot.items
-        let safeOffset = min(max(0, offset), items.count)
-        let end = min(items.count, safeOffset + max(1, limit))
-        let nextOffset = end < items.count ? end : nil
-        if nextOffset == nil {
+        let page = MTPItemPage(
+            slicing: snapshot.items,
+            offset: offset,
+            limit: limit,
+            isStale: offset == 0 && snapshot.age >= MTPTuning.listingFreshnessWindow
+        )
+        if page.nextOffset == nil {
+            // The folder is now fully described, and losing that metadata would
+            // cost a later `enumerator(for:)` its synchronous container lookup.
             cache.flush()
         }
-        return MTPItemPage(
-            items: Array(items[safeOffset..<end]),
-            nextOffset: nextOffset,
-            isStale: offset == 0 && snapshot.age >= Self.listingFreshnessWindow
-        )
+        return page
     }
 
     func refreshListing(of itemID: MTPItemID) async throws -> MTPListingChanges {
@@ -658,7 +555,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
                         throw CancellationError()
                     }
                     throw MTPBackendError.operationFailed(
-                        Self.errorDetail(from: device) ?? "libmtp could not download \(id)."
+                        MTPDeviceSession.errorDetail(from: device) ?? "libmtp could not download \(id)."
                     )
                 }
             }
@@ -686,7 +583,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         if read.isMiss,
            let parent = id.parent,
            let age = listings.age(of: parent),
-           age >= Self.listingFreshnessWindow {
+           age >= MTPTuning.listingFreshnessWindow {
             listings.remove(parent)
             read = try await readThumbnail(for: id)
         }
@@ -769,7 +666,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
                 // out before it is cleared, though: it is the only thing that
                 // separates "nothing to give" from "the request failed", and
                 // discarding it unread is what made this undiagnosable.
-                let detail = Self.errorDetail(from: device)
+                let detail = MTPDeviceSession.errorDetail(from: device)
                 if let pointer { free(pointer) }
                 return ThumbnailRead.deviceReturnedNothing(code: result, detail: detail)
             }
@@ -793,7 +690,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
             let handle = LIBMTP_Create_Folder(device, mutableName, parentHandle, storageID)
             guard handle != 0 else {
                 throw MTPBackendError.operationFailed(
-                    Self.errorDetail(from: device) ?? "libmtp could not create the folder."
+                    MTPDeviceSession.errorDetail(from: device) ?? "libmtp could not create the folder."
                 )
             }
             return handle
@@ -887,7 +784,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
             try await session.perform { device in
                 guard LIBMTP_Move_Object(device, handle, parent.storageID, parentHandle) == 0 else {
                     throw MTPBackendError.operationFailed(
-                        Self.errorDetail(from: device) ?? "libmtp could not move the object."
+                        MTPDeviceSession.errorDetail(from: device) ?? "libmtp could not move the object."
                     )
                 }
             }
@@ -1030,7 +927,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
                     throw CancellationError()
                 }
                 throw MTPBackendError.operationFailed(
-                    Self.errorDetail(from: device) ?? "libmtp could not upload \(name)."
+                    MTPDeviceSession.errorDetail(from: device) ?? "libmtp could not upload \(name)."
                 )
             }
             return metadata.pointee.item_id
@@ -1067,7 +964,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         try await session.perform { device in
             guard LIBMTP_Delete_Object(device, handle) == 0 else {
                 throw MTPBackendError.operationFailed(
-                    Self.errorDetail(from: device) ?? "libmtp could not delete \(item.name)."
+                    MTPDeviceSession.errorDetail(from: device) ?? "libmtp could not delete \(item.name)."
                 )
             }
         }
@@ -1082,7 +979,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
             defer { free(mutableName) }
             guard LIBMTP_Set_Object_Filename(device, handle, mutableName) == 0 else {
                 throw MTPBackendError.operationFailed(
-                    Self.errorDetail(from: device) ?? "libmtp could not rename the object."
+                    MTPDeviceSession.errorDetail(from: device) ?? "libmtp could not rename the object."
                 )
             }
         }
@@ -1212,7 +1109,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         lane: MTPUSBScheduler.Lane = .interactive
     ) async throws -> MTPDirectoryListing {
         if let cached = listings.listing(for: folderID),
-           !refresh || cached.age < Self.listingFreshnessWindow {
+           !refresh || cached.age < MTPTuning.listingFreshnessWindow {
             return cached
         }
 
@@ -1221,13 +1118,13 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         // 1916-item folder: three concurrent reads of the same contents. Share
         // one read instead; a request that joins an in-flight read is by
         // definition getting fresh data.
-        let (task, isOwner) = inFlightListings.taskForListing(of: folderID) { [weak self] in
+        let (task, isOwner) = listings.read(of: folderID) { [weak self] in
             Task {
                 guard let self else { throw MTPBackendError.itemNotFound(folderID) }
                 return try await self.performListing(of: folderID, lane: lane)
             }
         }
-        defer { if isOwner { inFlightListings.finish(folderID) } }
+        defer { if isOwner { listings.finishRead(of: folderID) } }
         return try await task.value
     }
 
@@ -1366,7 +1263,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         let count = LIBMTP_Get_Children(device, storageID, parentHandle, &pointer)
         guard count >= 0 else {
             throw MTPBackendError.operationFailed(
-                errorDetail(from: device) ?? "libmtp could not list child object identifiers."
+                MTPDeviceSession.errorDetail(from: device) ?? "libmtp could not list child object identifiers."
             )
         }
         guard count > 0, let pointer else { return [] }
@@ -1415,7 +1312,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         handles: [UInt32],
         lane: MTPUSBScheduler.Lane
     ) async throws -> (items: [MTPItem], handlesByName: [String: UInt32], isComplete: Bool)? {
-        guard bulkMetadata.isEnabled, handles.count >= Self.bulkFolderThreshold else {
+        guard bulkMetadata.isEnabled, handles.count >= MTPTuning.bulkFolderThreshold else {
             return nil
         }
 
@@ -1456,7 +1353,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         // missing out of eight is most of the folder silently gone, and the
         // fallback it would avoid costs eight round trips. So the slack only
         // applies where falling back is what actually hurts.
-        let maximumMissing = handles.count >= Self.bulkMissingToleranceFloor
+        let maximumMissing = handles.count >= MTPTuning.bulkMissingToleranceFloor
             ? max(3, handles.count / 100)
             : 0
         guard handles.count - live.count <= maximumMissing else {
@@ -1650,74 +1547,6 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         Int((DispatchTime.now().uptimeNanoseconds &- start.uptimeNanoseconds) / 1_000_000)
     }
 
-    fileprivate static func openDevice(
-        matching expected: MTPDeviceDescriptor
-    ) throws -> UnsafeMutablePointer<LIBMTP_mtpdevice_t> {
-        var rawDevices: UnsafeMutablePointer<LIBMTP_raw_device_t>?
-        var count: Int32 = 0
-        let detectionResult = LIBMTP_Detect_Raw_Devices(&rawDevices, &count)
-        guard detectionResult == LIBMTP_ERROR_NONE, let rawDevices, count > 0 else {
-            throw MTPBackendError.deviceUnavailable("No matching MTP device is connected.")
-        }
-        defer { LIBMTP_FreeMemory(rawDevices) }
-
-        let candidates = (0..<Int(count))
-            .map { rawDevices.advanced(by: $0) }
-            .filter {
-                $0.pointee.device_entry.vendor_id == expected.vendorID
-                    && $0.pointee.device_entry.product_id == expected.productID
-            }
-            .sorted {
-                ($0.pointee.bus_location == expected.busLocation ? 0 : 1)
-                    < ($1.pointee.bus_location == expected.busLocation ? 0 : 1)
-            }
-
-        for rawDevice in candidates {
-            guard let handle = LIBMTP_Open_Raw_Device_Uncached(rawDevice) else { continue }
-
-            if let expectedSerial = normalized(expected.serialNumber) {
-                let actualSerial = takeOwnedString(LIBMTP_Get_Serialnumber(handle))
-                    .flatMap(normalized)
-                guard actualSerial == expectedSerial else {
-                    LIBMTP_Release_Device(handle)
-                    continue
-                }
-            }
-
-            return handle
-        }
-
-        throw MTPBackendError.deviceUnavailable(
-            "The phone may be locked or another application may own its MTP session."
-        )
-    }
-
-    private static func errorDetail(
-        from device: UnsafeMutablePointer<LIBMTP_mtpdevice_t>
-    ) -> String? {
-        var messages: [String] = []
-        var current = LIBMTP_Get_Errorstack(device)
-        while let error = current {
-            if let text = error.pointee.error_text {
-                messages.append(String(cString: text))
-            }
-            current = error.pointee.next
-        }
-        LIBMTP_Clear_Errorstack(device)
-        return messages.isEmpty ? nil : messages.joined(separator: " ")
-    }
-
-    private static func takeOwnedString(_ pointer: UnsafeMutablePointer<CChar>?) -> String? {
-        guard let pointer else { return nil }
-        defer { LIBMTP_FreeMemory(pointer) }
-        return String(cString: pointer)
-    }
-
-    private static func normalized(_ value: String?) -> String? {
-        guard let value else { return nil }
-        let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return normalized.isEmpty ? nil : normalized
-    }
 }
 
 /// One folder's contents as read in the current session, with the handles that
@@ -1780,36 +1609,20 @@ private struct MTPDirectoryListing: Sendable {
     }
 }
 
-/// Collapses concurrent reads of the same folder into one device round trip.
-private final class MTPListingCoordinator: @unchecked Sendable {
-    private let lock = NSLock()
-    private var tasks: [MTPItemID: Task<MTPDirectoryListing, Error>] = [:]
-
-    /// Returns the in-flight read for this folder, or starts one. The second
-    /// element is `true` only for the caller that started it, which is the
-    /// caller responsible for clearing it.
-    func taskForListing(
-        of folder: MTPItemID,
-        start: () -> Task<MTPDirectoryListing, Error>
-    ) -> (Task<MTPDirectoryListing, Error>, Bool) {
-        lock.withLock {
-            if let existing = tasks[folder] {
-                return (existing, false)
-            }
-            let task = start()
-            tasks[folder] = task
-            return (task, true)
-        }
-    }
-
-    func finish(_ folder: MTPItemID) {
-        _ = lock.withLock { tasks.removeValue(forKey: folder) }
-    }
-}
-
-private final class MTPDirectoryListingCache: @unchecked Sendable {
+/// Everything this session knows about the folders it has read: their contents,
+/// the handles that backed those contents, and the read that is in flight for a
+/// folder nobody has an answer for yet.
+///
+/// One type and one lock, because the two are the same question. A caller that
+/// finds no listing has to start a read; a caller that arrives while that read
+/// is running has to join it rather than start a second one — Finder issues
+/// overlapping enumerations of the same folder, and each used to run its own
+/// listing and bulk query. Measured on a 1916-item folder: three concurrent
+/// reads of the same contents.
+private final class MTPFolderCache: @unchecked Sendable {
     private let lock = NSLock()
     private var listingsByFolder: [MTPItemID: MTPDirectoryListing] = [:]
+    private var readsInFlight: [MTPItemID: Task<MTPDirectoryListing, Error>] = [:]
 
     func listing(for folder: MTPItemID) -> MTPDirectoryListing? {
         lock.withLock { listingsByFolder[folder] }
@@ -1822,6 +1635,27 @@ private final class MTPDirectoryListingCache: @unchecked Sendable {
 
     func store(_ listing: MTPDirectoryListing, for folder: MTPItemID) {
         lock.withLock { listingsByFolder[folder] = listing }
+    }
+
+    /// Returns the read already running for this folder, or starts one. The
+    /// second element is `true` only for the caller that started it, which is
+    /// the caller responsible for clearing it.
+    func read(
+        of folder: MTPItemID,
+        start: () -> Task<MTPDirectoryListing, Error>
+    ) -> (Task<MTPDirectoryListing, Error>, Bool) {
+        lock.withLock {
+            if let existing = readsInFlight[folder] {
+                return (existing, false)
+            }
+            let task = start()
+            readsInFlight[folder] = task
+            return (task, true)
+        }
+    }
+
+    func finishRead(of folder: MTPItemID) {
+        _ = lock.withLock { readsInFlight.removeValue(forKey: folder) }
     }
 
     /// Adds a newly created object to its folder's listing, if that folder has
@@ -1885,82 +1719,11 @@ private final class MTPDirectoryListingCache: @unchecked Sendable {
     }
 }
 
-private final class LibMTPDeviceSession: @unchecked Sendable {
-    private let device: MTPDeviceDescriptor
-
-    init(device: MTPDeviceDescriptor) {
-        self.device = device
-    }
-
-    func perform<Output: Sendable>(
-        lane: MTPUSBScheduler.Lane = .interactive,
-        _ operation: @escaping @Sendable (UnsafeMutablePointer<LIBMTP_mtpdevice_t>) throws -> Output
-    ) async throws -> Output {
-        try await MTPUSBExecutor.shared.perform(lane: lane) { [device] in
-            let handle = try MTPDeviceHandleRegistry.shared.handle(for: device)
-            // A failed operation must not close the handle. Releasing it makes
-            // every later open in this process return a session whose requests
-            // all fail, so one transient error would break the extension until
-            // the system happened to relaunch it.
-            return try operation(handle)
-        }
-    }
-}
-
-/// Owns one libmtp handle per device for the lifetime of the process.
-///
-/// `LIBMTP_Release_Device` followed by a reopen inside the same process yields
-/// a handle that accepts commands but fails every metadata, thumbnail, and
-/// content request. Measured on a Pixel 6a: the first session succeeds and
-/// every session after a release fails, whether or not the raw device list is
-/// re-detected. So the handle is opened once and deliberately never released;
-/// the system reclaims it when it tears down the extension process.
-private final class MTPDeviceHandleRegistry: @unchecked Sendable {
-    static let shared = MTPDeviceHandleRegistry()
-
-    private var handlesByDeviceID: [String: UnsafeMutablePointer<LIBMTP_mtpdevice_t>] = [:]
-
-    private init() {}
-
-    /// Must be called on the USB executor queue, which serializes all access.
-    func handle(
-        for device: MTPDeviceDescriptor
-    ) throws -> UnsafeMutablePointer<LIBMTP_mtpdevice_t> {
-        if let existing = handlesByDeviceID[device.stableID] {
-            return existing
-        }
-        let handle = try LibMTPBackend.openDevice(matching: device)
-        handlesByDeviceID[device.stableID] = handle
-        warmUp(handle, device: device)
-        return handle
-    }
-
-    private func warmUp(
-        _ handle: UnsafeMutablePointer<LIBMTP_mtpdevice_t>,
-        device: MTPDeviceDescriptor
-    ) {
-        // Some Android responders reject a nested GetObjectHandles request as
-        // the first operation of a fresh uncached session.
-        for storage in device.storages {
-            var handles: UnsafeMutablePointer<UInt32>?
-            let count = LIBMTP_Get_Children(handle, storage.id, UInt32.max, &handles)
-            if count > 0, let handles {
-                free(handles)
-            }
-            LIBMTP_Clear_Errorstack(handle)
-        }
-    }
-}
-
 /// Whether the version-pinned bulk-property shim may still be used for this
 /// device, and whether it has yet been checked against per-object metadata. It
 /// is switched off for the rest of the session as soon as its results fail
 /// verification.
 private final class MTPBulkMetadataSupport: @unchecked Sendable {
-    /// How many folders in a row may fail to produce a bulk result before the
-    /// device is taken to be one that cannot answer the query at all.
-    private static let rejectionsBeforeDisabling = 3
-
     private let lock = NSLock()
     private var enabled = true
     private var verified = false
@@ -1979,7 +1742,7 @@ private final class MTPBulkMetadataSupport: @unchecked Sendable {
     func recordRejection() -> Bool {
         lock.withLock {
             consecutiveRejections += 1
-            guard enabled, consecutiveRejections >= Self.rejectionsBeforeDisabling else {
+            guard enabled, consecutiveRejections >= MTPTuning.bulkRejectionsBeforeDisabling else {
                 return false
             }
             enabled = false
@@ -1993,51 +1756,6 @@ private final class MTPBulkMetadataSupport: @unchecked Sendable {
     func recordAnswer() { lock.withLock { consecutiveRejections = 0 } }
 
     func disable() { lock.withLock { enabled = false } }
-}
-
-private final class MTPUSBExecutor: @unchecked Sendable {
-    static let shared = MTPUSBExecutor()
-
-    private let scheduler = MTPUSBScheduler(
-        queue: DispatchQueue(label: "dev.mac-mtp.usb", qos: .userInitiated)
-    )
-
-    private init() {
-        LIBMTP_Init()
-    }
-
-    func perform<Output: Sendable>(
-        lane: MTPUSBScheduler.Lane = .interactive,
-        _ operation: @escaping @Sendable () throws -> Output
-    ) async throws -> Output {
-        // One MTP session per device means every operation shares this
-        // scheduler. A slow transfer therefore leaves interactive requests
-        // waiting behind it, so a cancelled request must not still claim its
-        // turn on USB when the queue finally reaches it.
-        let state = CancellationState()
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                scheduler.enqueue(lane: lane) {
-                    guard !state.isCancelled else {
-                        continuation.resume(throwing: CancellationError())
-                        return
-                    }
-                    continuation.resume(with: Swift.Result { try operation() })
-                }
-            }
-        } onCancel: {
-            state.cancel()
-        }
-    }
-
-    private final class CancellationState: @unchecked Sendable {
-        private let lock = NSLock()
-        private var cancelled = false
-
-        var isCancelled: Bool { lock.withLock { cancelled } }
-
-        func cancel() { lock.withLock { cancelled = true } }
-    }
 }
 
 /// The C callback libmtp runs when an event transfer completes.

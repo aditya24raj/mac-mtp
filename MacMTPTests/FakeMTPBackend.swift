@@ -21,7 +21,7 @@ struct FakeMTPBackend: MTPBackend, Sendable {
         static let hello = download.appending("hello.txt")
     }
 
-    static let helloText = helloText(for: .pixel)
+    static let helloText = helloText(for: Variant.pixel)
 
     /// Number of synthetic files in a `Large` fixture folder.
     ///
@@ -35,10 +35,19 @@ struct FakeMTPBackend: MTPBackend, Sendable {
 
     private let store: FakeMTPStore
 
-    init(device: FakeDeviceDescriptor = .pixel) {
-        let firstJPEG = Self.makeJPEG(seed: device.fixtureSeed + 1)
-        let secondJPEG = Self.makeJPEG(seed: device.fixtureSeed + 2)
-        let helloData = Data(Self.helloText(for: device).utf8)
+    /// Two fixture personalities, so a test can prove that two backends serve
+    /// independent contents the way two phones would.
+    enum Variant: String, CaseIterable, Sendable {
+        case pixel = "Pixel"
+        case samsung = "Samsung Galaxy S24"
+
+        var seed: Int { self == .pixel ? 0 : 2 }
+    }
+
+    init(variant: Variant = .pixel) {
+        let firstJPEG = Self.makeJPEG(seed: variant.seed + 1)
+        let secondJPEG = Self.makeJPEG(seed: variant.seed + 2)
+        let helloData = Data(Self.helloText(for: variant).utf8)
 
         let items = [
             MTPItem(
@@ -153,8 +162,8 @@ struct FakeMTPBackend: MTPBackend, Sendable {
         )
     }
 
-    static func helloText(for device: FakeDeviceDescriptor) -> String {
-        "Hello from \(device.displayName) via mac-mtp.\n"
+    static func helloText(for variant: Variant) -> String {
+        "Hello from \(variant.rawValue) via mac-mtp.\n"
     }
 
     func cachedItem(for id: MTPItemID) -> MTPItem? {
@@ -174,13 +183,16 @@ struct FakeMTPBackend: MTPBackend, Sendable {
         store.rootItems()
     }
 
-    func children(of itemID: MTPItemID) async throws -> [MTPItem] {
+    func childrenPage(
+        of itemID: MTPItemID,
+        offset: Int,
+        limit: Int
+    ) async throws -> MTPItemPage {
         let container = try itemValue(for: itemID)
         guard container.kind.isContainer else {
             throw MTPBackendError.notAContainer(itemID)
         }
-
-        return store.children(of: itemID)
+        return MTPItemPage(slicing: store.children(of: itemID), offset: offset, limit: limit)
     }
 
     func item(for id: MTPItemID) async throws -> MTPItem {

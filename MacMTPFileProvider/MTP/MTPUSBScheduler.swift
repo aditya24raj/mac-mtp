@@ -5,16 +5,8 @@ import Foundation
 /// deferrable ones that are already waiting.
 ///
 /// A device has one MTP session and libmtp's handle is not thread-safe, so every
-/// operation for a domain is serialized whatever this does. Order is the only
-/// freedom left, and plain FIFO spends it badly: Finder asks for thumbnails a
-/// screenful at a time and each costs about 13 ms, so a folder opened while a
-/// previous folder's previews were still draining waited behind every one of
-/// them before its own child list started. That wait was proportional to however
-/// many previews happened to be outstanding.
-///
-/// With lanes it is one operation, because a blocking libmtp call cannot be
-/// preempted once it has started. The backlog is what this removes, not the call
-/// in front of it.
+/// operation is serialized whatever this does. Order is the only freedom left,
+/// and plain FIFO spends it badly. See Docs/Measurements.md#usb-lanes.
 final class MTPUSBScheduler: @unchecked Sendable {
     enum Lane {
         /// Someone is waiting on it: enumeration, a metadata lookup, a transfer.

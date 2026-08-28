@@ -19,10 +19,9 @@ final class MTPThumbnailPolicy: @unchecked Sendable {
 
     /// Formats a phone's responder is expected to have a preview for.
     ///
-    /// This does not decide what gets asked — an unlisted format is still tried
-    /// once, because guessing wrong here would silently cost real thumbnails.
-    /// It decides only which misses count as evidence that the device is
-    /// broken, which is why an incomplete list is safe.
+    /// This decides only which misses count as evidence that the device is
+    /// broken, never what gets asked, which is why an incomplete list is safe.
+    /// See Docs/Measurements.md#previewable-extensions.
     private static let previewableExtensions: Set<String> = [
         "jpg", "jpeg", "png", "heic", "heif", "gif", "webp", "bmp", "tif", "tiff",
         "dng", "cr2", "cr3", "nef", "arw", "raf", "orf", "rw2",
@@ -38,43 +37,32 @@ final class MTPThumbnailPolicy: @unchecked Sendable {
 
     private let lock = NSLock()
     private var consecutiveMisses = 0
-    /// Whether the current run of misses started during first contact.
-    ///
-    /// Those misses were held to be no evidence, so they must not be carried
-    /// past the window and spent against the ordinary threshold. Letting them
-    /// through made the grace period a delay rather than a higher bar: the
-    /// count arrived already over the smaller limit, and the first miss after
-    /// the window closed backed the device off on its own.
+    /// Whether the current run of misses started during first contact. Those
+    /// misses were held to be no evidence, so they must not be carried past the
+    /// window and spent against the ordinary threshold.
+    /// See Docs/Measurements.md#thumbnail-first-contact.
     private var missRunStartedDuringFirstContact = false
     private var backedOffUntil: Date?
-    /// Whether this device has ever answered with a preview.
-    ///
-    /// Backing off asks whether the responder implements `GetThumb`, and one
-    /// preview settles that for the session. Without this, a phone that was
-    /// locked or whose session was contended returned a run of misses that
-    /// read as "cannot do thumbnails" — observed on a Pixel 6a that had been
-    /// serving them ten at a time — and every icon in view went generic for a
-    /// minute. Finder caches those answers, so they stayed generic afterwards.
+    /// Whether this device has ever answered with a preview. Backing off asks
+    /// whether the responder implements `GetThumb`, and one preview settles
+    /// that for the session. See Docs/Measurements.md#thumbnail-backoff.
     private var hasProvidedPreview = false
-    /// When this device was first asked anything.
-    ///
-    /// `hasProvidedPreview` can only protect a device *after* it has answered,
-    /// which leaves the one moment it is least able to: the seconds right after
-    /// connect, while the phone is still waking, locked, or busy with the
-    /// listing of the folder someone just opened. Eight misses there disabled
-    /// previews for the whole session, and because nothing had succeeded, every
-    /// expiry re-armed on the next eight. Misses inside this window are held to
-    /// a much higher bar instead.
+    /// When this device was first asked anything. `hasProvidedPreview` can
+    /// only protect a device *after* it has answered, which leaves the moment
+    /// it is least able to: the seconds right after connect, while the phone is
+    /// still waking, locked, or busy. Misses inside this window are held to a
+    /// much higher bar. See Docs/Measurements.md#thumbnail-first-contact.
     private var firstAskedAt: Date?
     private var itemsWithoutPreview: Set<MTPItemID> = []
     private var missOrder: [MTPItemID] = []
 
     init(
-        failuresBeforeBackingOff: Int = 8,
-        failuresBeforeBackingOffDuringGrace: Int = 60,
-        graceInterval: TimeInterval = 30,
-        backOffInterval: TimeInterval = 60,
-        maximumRememberedMisses: Int = 4_000,
+        failuresBeforeBackingOff: Int = MTPTuning.thumbnailMissesBeforeBackingOff,
+        failuresBeforeBackingOffDuringGrace: Int =
+            MTPTuning.thumbnailMissesBeforeBackingOffDuringFirstContact,
+        graceInterval: TimeInterval = MTPTuning.thumbnailFirstContact,
+        backOffInterval: TimeInterval = MTPTuning.thumbnailBackOff,
+        maximumRememberedMisses: Int = MTPTuning.thumbnailMissesRemembered,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.failuresBeforeBackingOff = failuresBeforeBackingOff

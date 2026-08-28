@@ -13,7 +13,9 @@ import Foundation
 /// mid-fill is filled again from the top the next time Finder opens it, which
 /// is the same work the cold path already does.
 final class FolderRemainderQueue: @unchecked Sendable {
-    private struct Work {
+    /// What one folder still owes. A debt with an offset is owed more of its
+    /// current listing; one without is owed a re-read.
+    struct Debt {
         /// Where the folder's listing resumes, or `nil` once everything it was
         /// reported short by has been handed over.
         var resumeAt: Int?
@@ -26,18 +28,10 @@ final class FolderRemainderQueue: @unchecked Sendable {
 
     private let lock = NSLock()
     private var lastBatchCompletion: DispatchTime?
-    private var workByFolder: [MTPItemID: Work] = [:]
+    private var debtsByFolder: [MTPItemID: Debt] = [:]
     /// Folders are topped up oldest-first so that a second folder opened during
     /// a long fill still starts arriving instead of queueing behind all of it.
     private var order: [MTPItemID] = []
-
-    struct Pending {
-        let folder: MTPItemID
-        /// Set when the next thing owed is more of the folder's current
-        /// listing. A pending entry with no offset is owed a re-read instead.
-        let resumeAt: Int?
-        let needsRefresh: Bool
-    }
 
     var isEmpty: Bool {
         lock.withLock { order.isEmpty }
@@ -57,15 +51,15 @@ final class FolderRemainderQueue: @unchecked Sendable {
             if order.isEmpty {
                 lastBatchCompletion = nil
             }
-            let work = Work(resumeAt: resumeAt, needsRefresh: needsRefresh)
-            guard !work.isSettled else {
+            let debt = Debt(resumeAt: resumeAt, needsRefresh: needsRefresh)
+            guard !debt.isSettled else {
                 // This enumeration owes nothing, which retires anything an
                 // earlier one left behind for the same folder.
-                workByFolder.removeValue(forKey: folder)
+                debtsByFolder.removeValue(forKey: folder)
                 order.removeAll { $0 == folder }
                 return
             }
-            if workByFolder.updateValue(work, forKey: folder) == nil {
+            if debtsByFolder.updateValue(debt, forKey: folder) == nil {
                 order.append(folder)
             }
         }
@@ -86,24 +80,21 @@ final class FolderRemainderQueue: @unchecked Sendable {
             if order.isEmpty {
                 lastBatchCompletion = nil
             }
-            var work = workByFolder[folder] ?? Work(resumeAt: nil, needsRefresh: false)
-            work.needsRefresh = true
-            if workByFolder.updateValue(work, forKey: folder) == nil {
+            var debt = debtsByFolder[folder] ?? Debt(resumeAt: nil, needsRefresh: false)
+            debt.needsRefresh = true
+            if debtsByFolder.updateValue(debt, forKey: folder) == nil {
                 order.append(folder)
             }
         }
     }
 
-    func next() -> Pending? {
+    /// The folder at the head of the queue and what it owes.
+    func next() -> (folder: MTPItemID, debt: Debt)? {
         lock.withLock {
-            guard let folder = order.first, let work = workByFolder[folder] else {
+            guard let folder = order.first, let debt = debtsByFolder[folder] else {
                 return nil
             }
-            return Pending(
-                folder: folder,
-                resumeAt: work.resumeAt,
-                needsRefresh: work.needsRefresh
-            )
+            return (folder, debt)
         }
     }
 
@@ -113,9 +104,9 @@ final class FolderRemainderQueue: @unchecked Sendable {
     /// starving another that is also filling.
     func advance(_ folder: MTPItemID, resumeAt: Int?) {
         lock.withLock {
-            guard var work = workByFolder[folder] else { return }
-            work.resumeAt = resumeAt
-            requeueLocked(folder, work: work)
+            guard var debt = debtsByFolder[folder] else { return }
+            debt.resumeAt = resumeAt
+            requeueLocked(folder, debt: debt)
         }
     }
 
@@ -124,14 +115,14 @@ final class FolderRemainderQueue: @unchecked Sendable {
     /// re-read has just replaced.
     func finishRefresh(_ folder: MTPItemID) {
         lock.withLock {
-            workByFolder.removeValue(forKey: folder)
+            debtsByFolder.removeValue(forKey: folder)
             order.removeAll { $0 == folder }
         }
     }
 
     func removeAll() {
         lock.withLock {
-            workByFolder.removeAll()
+            debtsByFolder.removeAll()
             order.removeAll()
             lastBatchCompletion = nil
         }
@@ -155,13 +146,13 @@ final class FolderRemainderQueue: @unchecked Sendable {
         lock.withLock { lastBatchCompletion = .now() }
     }
 
-    private func requeueLocked(_ folder: MTPItemID, work: Work) {
+    private func requeueLocked(_ folder: MTPItemID, debt: Debt) {
         order.removeAll { $0 == folder }
-        guard !work.isSettled else {
-            workByFolder.removeValue(forKey: folder)
+        guard !debt.isSettled else {
+            debtsByFolder.removeValue(forKey: folder)
             return
         }
-        workByFolder[folder] = work
+        debtsByFolder[folder] = debt
         order.append(folder)
     }
 }

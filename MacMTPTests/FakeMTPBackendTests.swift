@@ -3,28 +3,6 @@ import XCTest
 
 @MainActor
 final class FakeMTPBackendTests: XCTestCase {
-    func testFakeDevicesHaveUniqueStableDomainIdentifiers() throws {
-        let devices = FakeDeviceDescriptor.fixtures
-
-        XCTAssertEqual(devices.map(\.displayName), ["Pixel", "Samsung Galaxy S24"])
-        XCTAssertEqual(Set(devices.map(\.stableID)).count, devices.count)
-        XCTAssertEqual(Set(devices.map(\.domainIdentifierRawValue)).count, devices.count)
-
-        for device in devices {
-            XCTAssertTrue(
-                device.domainIdentifierRawValue.hasPrefix(
-                    FakeDeviceDescriptor.domainIdentifierPrefix
-                )
-            )
-            XCTAssertEqual(
-                FakeDeviceDescriptor.matching(
-                    domainIdentifierRawValue: device.domainIdentifierRawValue
-                ),
-                device
-            )
-        }
-    }
-
     func testEachFakeDeviceProvidesIndependentContents() async throws {
         let temporaryDirectory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: temporaryDirectory) }
@@ -32,9 +10,9 @@ final class FakeMTPBackendTests: XCTestCase {
         var texts: [String] = []
         var imageData: [Data] = []
 
-        for device in FakeDeviceDescriptor.fixtures {
-            let backend = FakeMTPBackend(device: device)
-            let deviceDirectory = temporaryDirectory.appendingPathComponent(device.stableID)
+        for variant in FakeMTPBackend.Variant.allCases {
+            let backend = FakeMTPBackend(variant: variant)
+            let deviceDirectory = temporaryDirectory.appendingPathComponent(variant.rawValue)
             let textURL = deviceDirectory.appendingPathComponent("hello.txt")
             let imageURL = deviceDirectory.appendingPathComponent("IMG_0001.jpg")
 

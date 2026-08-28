@@ -11,12 +11,7 @@ struct ContentView: View {
                 header
                 realDeviceSection
                 transferProgressSection
-                fixtureSection
                 finderSection
-
-                Text("Phase 2D hardens the read-only Finder experience with resilient device-domain reconciliation and paged large-folder enumeration. Development fixtures remain available for deterministic testing.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
             .padding(22)
         }
@@ -179,91 +174,13 @@ struct ContentView: View {
         }
     }
 
-    private var fixtureSection: some View {
-        GroupBox("Development File Provider fixtures") {
-            VStack(spacing: 0) {
-                Label(domainController.statusMessage, systemImage: fixtureStatusSymbol)
-                    .foregroundStyle(fixtureStatusColor)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.bottom, 6)
-
-                if let errorMessage = domainController.errorMessage {
-                    Text(errorMessage)
-                        .font(.callout)
-                        .foregroundStyle(.red)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
-                ForEach(domainController.devices) { device in
-                    fixtureRow(device)
-                    if device.id != domainController.devices.last?.id {
-                        Divider()
-                    }
-                }
-
-                HStack {
-                    Button("Connect All") {
-                        Task { await domainController.connectAll() }
-                    }
-                    Button("Remove All", role: .destructive) {
-                        Task { await domainController.removeAll() }
-                    }
-                    Button("Reset All") {
-                        Task { await domainController.resetAll() }
-                    }
-                    .help("Remove and recreate both fake File Provider domains")
-                    Spacer()
-                    if domainController.isWorking {
-                        ProgressView().controlSize(.small)
-                    }
-                }
-                .padding(.top, 8)
-                .disabled(domainController.isWorking)
-            }
-            .frame(maxWidth: .infinity)
-        }
-    }
-
-    @ViewBuilder
-    private func fixtureRow(_ device: FakeDeviceDescriptor) -> some View {
-        let isRegistered = domainController.isRegistered(device)
-
-        HStack(spacing: 10) {
-            Image(systemName: isRegistered ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(isRegistered ? .green : .secondary)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(device.displayName)
-                Text(device.domainIdentifierRawValue)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button(isRegistered ? "Disconnect" : "Connect") {
-                Task { await domainController.setConnected(!isRegistered, for: device) }
-            }
-            .disabled(domainController.isWorking)
-        }
-        .padding(.vertical, 7)
-    }
-
     private var finderSection: some View {
         GroupBox("Verify devices in Finder") {
-            Text("Each ready Android device should appear as its own Finder Location using the device model as its name. Open folders to enumerate the phone over MTP, then open a file to download and materialize it locally. Copying a file in, making a folder, renaming, and deleting all write straight to the phone — there is no trash on the device, so a delete is immediate. The development fixtures remain separate Locations when connected.")
+            Text("Each ready Android device should appear as its own Finder Location using the device model as its name. Open folders to enumerate the phone over MTP, then open a file to download and materialize it locally. Copying a file in, making a folder, renaming, and deleting all write straight to the phone — there is no trash on the device, so a delete is immediate.")
                 .font(.callout)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 4)
         }
-    }
-
-    private var fixtureStatusSymbol: String {
-        if domainController.isWorking { return "arrow.triangle.2.circlepath" }
-        return domainController.hasRegisteredDevices ? "checkmark.circle.fill" : "minus.circle"
-    }
-
-    private var fixtureStatusColor: Color {
-        if domainController.errorMessage != nil { return .red }
-        return domainController.hasRegisteredDevices ? .green : .secondary
     }
 
     private func bytes(_ value: UInt64) -> String {

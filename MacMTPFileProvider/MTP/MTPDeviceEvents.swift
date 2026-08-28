@@ -40,7 +40,7 @@ final class MTPDeviceEventQueue: @unchecked Sendable {
     private var overflowed = false
     private let limit: Int
 
-    init(limit: Int = 512) {
+    init(limit: Int = MTPTuning.eventQueueLimit) {
         self.limit = limit
     }
 

@@ -8,16 +8,9 @@ import OSLog
 /// extension. It is bounded because a large phone would otherwise grow the file
 /// without limit, and the whole file is decoded during extension initialization.
 final class MTPMetadataCache: @unchecked Sendable {
-    /// The persisted shape of an item: only what its identifier cannot supply.
-    ///
-    /// `storageID`, `parentID` and `name` are all recoverable from `id`, and
-    /// the parent was a second full path string on every record, so storing
-    /// them again roughly doubled both the file and the decode that blocks a
-    /// cold open. Measured on a 9,034-item Pixel 6a snapshot: 1,929 KB against
-    /// 891 KB, and the decode-and-index that runs in the extension's
-    /// initializer fell by about a quarter.
-    ///
-    /// The keys are single letters because they repeat once per item.
+    /// The persisted shape of an item: only what its identifier cannot supply,
+    /// under single-letter keys because they repeat once per item.
+    /// See Docs/Measurements.md#metadata-snapshot-shape.
     private struct StoredItem: Codable {
         let i: MTPItemID
         let k: MTPItemKind
@@ -66,7 +59,7 @@ final class MTPMetadataCache: @unchecked Sendable {
     init(
         rootItems: [MTPItem],
         snapshotURL: URL,
-        maximumItems: Int = 20_000,
+        maximumItems: Int = MTPTuning.metadataSnapshotItems,
         snapshotLifetime: TimeInterval = MTPDeviceRegistry.metadataSnapshotLifetime,
         now: Date = Date()
     ) {
@@ -89,12 +82,9 @@ final class MTPMetadataCache: @unchecked Sendable {
             logger.info("Discarded a metadata snapshot older than its lifetime")
             storedItems = []
         } else {
-            // Timed because this runs inside the extension's initializer, which
-            // is on the path to a folder's first paint: macOS builds the
-            // extension when Finder first touches the domain, and nothing can be
-            // answered until this returns. The bound above is 20,000 items, so
-            // this is the largest fixed cost in a cold open and it had never
-            // been measured.
+            // Timed because this runs inside the extension's initializer, on
+            // the path to a folder's first paint: nothing can be answered until
+            // it returns, which makes it the largest fixed cost in a cold open.
             let decodeStart = DispatchTime.now()
             storedItems = (try? JSONDecoder().decode(
                 [StoredItem].self,

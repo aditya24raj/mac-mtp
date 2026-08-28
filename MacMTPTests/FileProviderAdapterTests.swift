@@ -527,13 +527,8 @@ private struct LargeFolderBackend: MTPBackend, Sendable {
     func rootItems() async throws -> [MTPItem] { [] }
     func workingSetItems() async throws -> [MTPItem] { [container] + items }
 
-    func children(of itemID: MTPItemID) async throws -> [MTPItem] {
-        guard itemID == container.id else { throw MTPBackendError.itemNotFound(itemID) }
-        return items
-    }
-
-    // Mirrors the protocol's default slicing so that reads can be counted; a
-    // spurious read is the cost this design has to avoid on a real device.
+    // Counted, because a spurious read is exactly what this design has to
+    // avoid on a real device.
     func childrenPage(
         of itemID: MTPItemID,
         offset: Int,
@@ -541,11 +536,10 @@ private struct LargeFolderBackend: MTPBackend, Sendable {
     ) async throws -> MTPItemPage {
         childrenPageCalls.increment()
         guard itemID == container.id else { throw MTPBackendError.itemNotFound(itemID) }
-        let safeOffset = min(max(0, offset), items.count)
-        let end = min(items.count, safeOffset + max(1, limit))
         return MTPItemPage(
-            items: Array(items[safeOffset..<end]),
-            nextOffset: end < items.count ? end : nil,
+            slicing: items,
+            offset: offset,
+            limit: limit,
             isStale: servesStale && offset == 0
         )
     }

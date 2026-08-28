@@ -7,7 +7,6 @@ protocol MTPBackend: Sendable {
     func cachedItem(for id: MTPItemID) -> MTPItem?
     func rootItems() async throws -> [MTPItem]
     func workingSetItems() async throws -> [MTPItem]
-    func children(of itemID: MTPItemID) async throws -> [MTPItem]
     func childrenPage(
         of itemID: MTPItemID,
         offset: Int,
@@ -139,18 +138,20 @@ extension MTPBackend {
         try await fetchContents(of: id, to: destination, progress: nil)
     }
 
-    func childrenPage(
-        of itemID: MTPItemID,
-        offset: Int,
-        limit: Int
-    ) async throws -> MTPItemPage {
-        let children = try await children(of: itemID)
-        let safeOffset = min(max(0, offset), children.count)
-        let end = min(children.count, safeOffset + max(1, limit))
-        return MTPItemPage(
-            items: Array(children[safeOffset..<end]),
-            nextOffset: end < children.count ? end : nil
-        )
+    /// Every child of a container, however many pages that takes.
+    ///
+    /// Nothing in the extension calls this — File Provider always pages, which
+    /// is why paging is the requirement — but it is the natural way to ask in a
+    /// test, and deriving it here keeps backends from each implementing both.
+    func children(of itemID: MTPItemID) async throws -> [MTPItem] {
+        var items: [MTPItem] = []
+        var offset = 0
+        while true {
+            let page = try await childrenPage(of: itemID, offset: offset, limit: 1_000)
+            items += page.items
+            guard let nextOffset = page.nextOffset else { return items }
+            offset = nextOffset
+        }
     }
 }
 
@@ -167,6 +168,21 @@ struct MTPItemPage: Equatable, Sendable {
         self.items = items
         self.nextOffset = nextOffset
         self.isStale = isStale
+    }
+
+    /// One page of a list that is already in memory.
+    ///
+    /// The bounds are clamped rather than trusted: an offset comes back from
+    /// the system across a batch boundary, and the listing behind it may have
+    /// been replaced by a re-read in between.
+    init(slicing items: [MTPItem], offset: Int, limit: Int, isStale: Bool = false) {
+        let start = min(max(0, offset), items.count)
+        let end = min(items.count, start + max(1, limit))
+        self.init(
+            items: Array(items[start..<end]),
+            nextOffset: end < items.count ? end : nil,
+            isStale: isStale
+        )
     }
 }
 
@@ -260,7 +276,11 @@ struct UnavailableMTPBackend: MTPBackend, Sendable {
     func cachedItem(for id: MTPItemID) -> MTPItem? { nil }
     func rootItems() async throws -> [MTPItem] { throw error }
     func workingSetItems() async throws -> [MTPItem] { throw error }
-    func children(of itemID: MTPItemID) async throws -> [MTPItem] { throw error }
+    func childrenPage(
+        of itemID: MTPItemID,
+        offset: Int,
+        limit: Int
+    ) async throws -> MTPItemPage { throw error }
     func item(for id: MTPItemID) async throws -> MTPItem { throw error }
     func fetchContents(
         of id: MTPItemID,
@@ -307,7 +327,11 @@ struct EmptyMTPBackend: MTPBackend, Sendable {
     func cachedItem(for id: MTPItemID) -> MTPItem? { nil }
     func rootItems() async throws -> [MTPItem] { [] }
     func workingSetItems() async throws -> [MTPItem] { [] }
-    func children(of itemID: MTPItemID) async throws -> [MTPItem] { [] }
+    func childrenPage(
+        of itemID: MTPItemID,
+        offset: Int,
+        limit: Int
+    ) async throws -> MTPItemPage { MTPItemPage(items: [], nextOffset: nil) }
     func item(for id: MTPItemID) async throws -> MTPItem { throw MTPBackendError.itemNotFound(id) }
     func fetchContents(
         of id: MTPItemID,

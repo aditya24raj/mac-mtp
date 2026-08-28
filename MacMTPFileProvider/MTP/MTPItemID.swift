@@ -12,7 +12,11 @@ import Foundation
 /// File Provider also requires item identifiers to stay stable across extension
 /// relaunches, which handle-derived identifiers cannot promise. Handles remain
 /// in use, but only as a per-session cache resolved by walking down from the
-/// storage root; see `MTPHandleResolver`.
+/// storage root.
+///
+/// The wire form is `storage:0001000a` or `path:0001000a/DCIM/Camera/IMG.jpg`,
+/// with `%` and `/` percent-escaped inside each component. It is both the File
+/// Provider item identifier and how the durable snapshot stores an item.
 struct MTPItemID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
     enum Kind: String, Codable, Sendable {
         case storage
@@ -34,67 +38,41 @@ struct MTPItemID: RawRepresentable, Codable, Hashable, Sendable, CustomStringCon
         self.components = components
     }
 
-    // Parsed over substrings and UTF-8 rather than over `Character`s and fresh
-    // `String`s. This is the snapshot decoder's inner loop — two identifiers for
-    // every item, before the extension can answer anything — and grapheme
-    // breaking a path that is ASCII in practice was most of its cost.
     init?(rawValue: String) {
         let parts = rawValue.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
         guard parts.count == 2 else { return nil }
-
         let body = parts[1]
 
         switch parts[0] {
         case "storage":
             guard let storageID = Self.storageID(from: body) else { return nil }
-            self.storageID = storageID
-            components = []
+            self.init(storageID: storageID)
         case "path":
             let segments = body.split(separator: "/", omittingEmptySubsequences: false)
-            guard segments.count >= 2,
-                  let storageID = Self.storageID(from: segments[0])
+            guard segments.count >= 2, let storageID = Self.storageID(from: segments[0]) else {
+                return nil
+            }
+            let components = segments.dropFirst().compactMap { Self.decode($0) }
+            guard components.count == segments.count - 1,
+                  !components.contains(where: { $0.isEmpty })
             else {
                 return nil
             }
-            var decoded: [String] = []
-            decoded.reserveCapacity(segments.count - 1)
-            for segment in segments.dropFirst() {
-                guard let component = Self.decode(segment), !component.isEmpty else {
-                    return nil
-                }
-                decoded.append(component)
-            }
-            self.storageID = storageID
-            components = decoded
+            self.init(storageID: storageID, components: components)
         default:
             return nil
         }
     }
 
-    /// Reads the eight-hex-digit storage prefix, rejecting anything else.
+    /// Parses the eight-hex-digit storage prefix. `UInt32(_:radix:)` accepts
+    /// only ASCII digits, so nothing else has to be rejected by hand.
     ///
-    /// `Character.isHexDigit` also accepts forms like fullwidth digits that the
-    /// integer parser behind it then refuses, so restricting this to ASCII
-    /// rejects exactly what the pair already rejected together.
+    /// Counted over UTF-8 rather than characters: this runs once per item while
+    /// the durable snapshot is decoded, and grapheme-breaking a string that is
+    /// eight hex digits or nothing is pure overhead.
     private static func storageID(from text: Substring) -> UInt32? {
-        let bytes = text.utf8
-        guard !bytes.isEmpty, bytes.count <= 8 else { return nil }
-        var value: UInt32 = 0
-        for byte in bytes {
-            let digit: UInt32
-            switch byte {
-            case UInt8(ascii: "0")...UInt8(ascii: "9"):
-                digit = UInt32(byte - UInt8(ascii: "0"))
-            case UInt8(ascii: "a")...UInt8(ascii: "f"):
-                digit = UInt32(byte - UInt8(ascii: "a")) + 10
-            case UInt8(ascii: "A")...UInt8(ascii: "F"):
-                digit = UInt32(byte - UInt8(ascii: "A")) + 10
-            default:
-                return nil
-            }
-            value = value << 4 | digit
-        }
-        return value
+        guard text.utf8.count == 8 else { return nil }
+        return UInt32(text, radix: 16)
     }
 
     init?(fileProviderIdentifier: String) {
@@ -160,59 +138,42 @@ struct MTPItemID: RawRepresentable, Codable, Hashable, Sendable, CustomStringCon
     }
 
     // A filename cannot contain "/", but it can contain "%", so the escape
-    // character itself has to be escaped for the encoding to round-trip.
+    // character itself is escaped first for the encoding to round-trip.
     //
-    // Both directions scan for an escape before doing any work, because almost
-    // no filename has one and these are hotter than they look: every item in
-    // the durable snapshot carries two identifiers, and decoding that snapshot
-    // is the first thing the extension does when macOS builds it for a folder
-    // someone just opened. Rebuilding each component character by character
-    // made that cost proportional to the length of every path rather than to
-    // the number of items.
-    //
-    // What that is worth is bounded by JSONDecoder, which dominates this path.
-    // Measured in a standalone release harness over a 20,000-item snapshot of
-    // camera-folder paths: parsing the 40,000 identifiers alone went from 54 ms
-    // to 29 ms, while decoding and indexing the whole snapshot went from 160 ms
-    // to 127 ms. The same comparison in a debug build, which is how the test
-    // target runs it, is 267 ms against 256 ms — so do not expect this to show
-    // up in an XCTest measure block.
+    // The bail-out is not decoration: this runs once per path component every
+    // time the durable snapshot is written, and `replacingOccurrences` bridges
+    // through NSString whether or not it finds anything. Scanning UTF-8 for the
+    // two bytes that matter is what keeps a 20,000-item write cheap.
     private static func encode(_ component: String) -> String {
         guard component.utf8.contains(where: {
             $0 == UInt8(ascii: "%") || $0 == UInt8(ascii: "/")
         }) else {
             return component
         }
-        var encoded = ""
-        for character in component.unicodeScalars {
-            switch character {
-            case "%": encoded += "%25"
-            case "/": encoded += "%2F"
-            default: encoded.unicodeScalars.append(character)
-            }
-        }
-        return encoded
+        return component
+            .replacingOccurrences(of: "%", with: "%25")
+            .replacingOccurrences(of: "/", with: "%2F")
     }
 
+    /// Reverses `encode`, or returns `nil` for a truncated or non-hex escape.
+    /// Guessing at a malformed identifier would name a different object.
     private static func decode(_ component: Substring) -> String? {
+        // Scanned over UTF-8 for the same reason `storageID(from:)` is, and
+        // because almost no filename contains an escape at all.
         guard component.utf8.contains(UInt8(ascii: "%")) else { return String(component) }
         var decoded = ""
-        var index = component.startIndex
-        while index < component.endIndex {
-            guard component[index] == "%" else {
-                decoded.append(component[index])
-                index = component.index(after: index)
-                continue
-            }
-            guard let end = component.index(index, offsetBy: 3, limitedBy: component.endIndex),
-                  let value = UInt8(component[component.index(after: index)..<end], radix: 16),
+        var rest = component
+        while let escape = rest.firstIndex(of: "%") {
+            decoded += rest[..<escape]
+            guard let end = rest.index(escape, offsetBy: 3, limitedBy: rest.endIndex),
+                  let value = UInt8(rest[rest.index(after: escape)..<end], radix: 16),
                   let scalar = Unicode.Scalar(UInt32(value))
             else {
                 return nil
             }
             decoded.unicodeScalars.append(scalar)
-            index = end
+            rest = rest[end...]
         }
-        return decoded
+        return decoded + String(rest)
     }
 }

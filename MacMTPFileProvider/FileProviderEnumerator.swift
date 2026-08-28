@@ -5,32 +5,6 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
     /// Bumped whenever the anchor payload changes shape, so anchors handed out
     /// by an older build expire instead of being misread.
     private static let anchorVersion = 6
-    /// How many items a folder's first enumeration reports before it claims to
-    /// have finished, for a folder too large to report whole.
-    ///
-    /// This is bought entirely in blank window: an item in the first pass is
-    /// charged at materialization priority, roughly 50 ms each mid-fill against
-    /// roughly 3 ms for the same item arriving later as a change. Twenty-five
-    /// was a second of blank window, chosen so that a large folder's first step
-    /// held about what a whole small folder does and a person therefore learned
-    /// one length of wait. That trade was made before anyone complained about
-    /// the wait, and it lost when they did. Five is a quarter of a second.
-    ///
-    /// Twenty-five is what to return to if opening a large folder now reads as
-    /// a flash of a few rows followed by a second wait, rather than as fast.
-    private static let firstChunkSize = 5
-    /// The largest folder still reported complete by its first enumeration,
-    /// never touching the change feed.
-    ///
-    /// Deliberately not lowered alongside the first chunk. Splitting a folder
-    /// this size is a measured regression rather than a smaller wait: a
-    /// 26-entry storage root reported short showed its first rows and then sat
-    /// for two to three seconds, and that gap is Finder redrawing for the
-    /// second commit rather than anything the provider spent. A folder that
-    /// fits arrives whole in one commit and never pays it.
-    private static let completeFolderLimit = 100
-    /// How many items each working-set change batch carries.
-    private static let changeBatchSize = 100
 
     private let containerIdentifier: NSFileProviderItemIdentifier
     private let backend: any MTPBackend
@@ -92,6 +66,10 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
                 try Task.checkCancellation()
                 let items: [any NSFileProviderItem] = result.items.map(FileProviderItem.init(model:))
                 observer.value.didEnumerate(items)
+                // Recorded before the pass is declared finished, so there is no
+                // window in which the system can come asking for changes and be
+                // told this folder owes nothing.
+                self?.recordRemainder(result)
                 // Reported as the end of the enumeration even when the folder
                 // holds more. Finder cannot show a partial pass, so the pass has
                 // to end for anything to appear; the withheld items are owed
@@ -100,7 +78,9 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
                 ProviderLog.enumeration.info(
                     "Enumerated \(items.count) stable items for \(containerIdentifier.rawValue, privacy: .public) in \(Self.milliseconds(since: start)) ms"
                 )
-                self?.armRemainder(result)
+                // Asked for only once the pass has landed, so the withheld
+                // items are additions to a folder Finder has already drawn.
+                self?.signalRemainder(result)
             } catch is CancellationError {
                 ProviderLog.enumeration.debug(
                     "Cancelled enumeration for \(containerIdentifier.rawValue, privacy: .public)"
@@ -147,7 +127,7 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
         // Only the working set is pulled for changes on a replicated provider,
         // so it is the one channel a folder's withheld items can arrive on. A
         // container enumerator has nothing to report.
-        guard containerIdentifier == .workingSet, let pending = remainders.next() else {
+        guard containerIdentifier == .workingSet, let owed = remainders.next() else {
             observer.finishEnumeratingChanges(upTo: anchor, moreComing: false)
             return
         }
@@ -164,9 +144,9 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
             defer { taskRegistry.finish(token) }
             do {
                 try Task.checkCancellation()
-                if let resumeAt = pending.resumeAt {
+                if let resumeAt = owed.debt.resumeAt {
                     try await Self.streamMore(
-                        of: pending.folder,
+                        of: owed.folder,
                         resumeAt: resumeAt,
                         backend: backend,
                         remainders: remainders,
@@ -176,7 +156,7 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
                     )
                 } else {
                     try await Self.refresh(
-                        pending.folder,
+                        owed.folder,
                         backend: backend,
                         remainders: remainders,
                         observer: observer.value,
@@ -200,9 +180,9 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
                 // The folder keeps whatever it already shows. Retiring it stops
                 // a folder that cannot be read from blocking every other one
                 // behind it in the queue.
-                remainders.finishRefresh(pending.folder)
+                remainders.finishRefresh(owed.folder)
                 ProviderLog.enumeration.error(
-                    "Could not deliver what \(pending.folder.rawValue, privacy: .public) owed: \(error.localizedDescription, privacy: .public)"
+                    "Could not deliver what \(owed.folder.rawValue, privacy: .public) owed: \(error.localizedDescription, privacy: .public)"
                 )
                 observer.value.finishEnumeratingChanges(
                     upTo: self?.nextAnchor(after: sequence) ?? Self.encode(sequence + 1),
@@ -230,7 +210,7 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
         let batch = try await backend.childrenPage(
             of: folder,
             offset: resumeAt,
-            limit: changeBatchSize
+            limit: MTPTuning.changeBatchSize
         )
         try Task.checkCancellation()
         remainders.advance(folder, resumeAt: batch.nextOffset)
@@ -293,15 +273,21 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
         completionHandler(Self.encode(sequenceLock.withLock { sequence }))
     }
 
-    /// Queues what this enumeration left owing — items it withheld, a re-read
-    /// of the folder it served stale, or both — and asks the system to come
-    /// collect it. Only the first batch needs a signal; `moreComing` drives the
-    /// rest.
-    private func armRemainder(_ result: ChunkResult) {
+    /// Queues what this enumeration left owing: items it withheld, a re-read of
+    /// the folder it served stale, or both. Both halves are recorded together
+    /// because this pass has just replaced what Finder is showing and is the
+    /// only authority on either — see Docs/Measurements.md#debt-is-armed-by-the-enumeration.
+    private func recordRemainder(_ result: ChunkResult) {
+        guard let folder = result.folder else { return }
+        remainders.arm(folder, resumeAt: result.resumeAt, needsRefresh: result.isStale)
+    }
+
+    /// Asks the system to come and collect what `recordRemainder` queued. Only
+    /// the first batch needs a signal; `moreComing` drives the rest.
+    private func signalRemainder(_ result: ChunkResult) {
         guard let folder = result.folder, result.resumeAt != nil || result.isStale else {
             return
         }
-        remainders.arm(folder, resumeAt: result.resumeAt, needsRefresh: result.isStale)
         guard let manager else { return }
         manager.signalEnumerator(for: .workingSet) { error in
             guard let error else { return }
@@ -320,11 +306,6 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
             return self.sequence
         }
         return Self.encode(next)
-    }
-
-    private struct AnchorPayload: Codable {
-        let version: Int
-        let sequence: Int
     }
 
     private struct ChunkResult {
@@ -381,33 +362,30 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
         let chunk = try await backend.childrenPage(
             of: itemID,
             offset: 0,
-            limit: completeFolderLimit
+            limit: MTPTuning.completeFolderLimit
         )
         guard chunk.nextOffset != nil else {
             return ChunkResult(items: chunk.items, folder: itemID, isStale: chunk.isStale)
         }
         return ChunkResult(
-            items: Array(chunk.items.prefix(firstChunkSize)),
+            items: Array(chunk.items.prefix(MTPTuning.firstChunkSize)),
             folder: itemID,
-            resumeAt: firstChunkSize,
+            resumeAt: MTPTuning.firstChunkSize,
             isStale: chunk.isStale
         )
     }
 
+    /// An anchor is a version and a counter, written as `6:42`. Anything this
+    /// build cannot read — an anchor from an older version included — decodes
+    /// to `nil`, which the caller reports as expired so Finder re-reads rather
+    /// than being stranded on a listing it can no longer reason about.
     private static func encode(_ sequence: Int) -> NSFileProviderSyncAnchor {
-        let payload = AnchorPayload(version: anchorVersion, sequence: sequence)
-        // An anchor the system cannot read is worse than a stale one, so fall
-        // back to empty rather than trapping; that reads as expired.
-        return NSFileProviderSyncAnchor(rawValue: (try? JSONEncoder().encode(payload)) ?? Data())
+        NSFileProviderSyncAnchor(rawValue: Data("\(anchorVersion):\(sequence)".utf8))
     }
 
     private static func decode(_ anchor: NSFileProviderSyncAnchor) -> Int? {
-        guard let payload = try? JSONDecoder().decode(
-            AnchorPayload.self,
-            from: anchor.rawValue
-        ), payload.version == anchorVersion else {
-            return nil
-        }
-        return payload.sequence
+        let parts = String(decoding: anchor.rawValue, as: UTF8.self).split(separator: ":")
+        guard parts.count == 2, Int(parts[0]) == anchorVersion else { return nil }
+        return Int(parts[1])
     }
 }

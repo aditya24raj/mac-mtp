@@ -3,16 +3,13 @@ import FileProvider
 import Foundation
 import OSLog
 
+/// Keeps Finder's list of Locations matching the phones that are plugged in.
+///
+/// One domain per ready device, plus one hidden placeholder. Everything else
+/// this app ever registered — earlier builds' single Pixel domain, the
+/// development fixture domains — is swept at launch.
 @MainActor
 final class DeviceDomainController: ObservableObject {
-    private static let legacyPixelIdentifier = NSFileProviderDomainIdentifier("com.macmtp.pixel")
-
-    let devices = FakeDeviceDescriptor.fixtures
-
-    @Published private(set) var statusMessage = "Preparing fake devices…"
-    @Published private(set) var registeredDeviceIDs: Set<String> = []
-    @Published private(set) var isWorking = false
-    @Published private(set) var errorMessage: String?
     @Published private(set) var registeredRealDeviceIDs: Set<String> = []
     @Published private(set) var realDeviceErrorMessage: String?
     @Published private(set) var resettingRealDeviceIDs: Set<String> = []
@@ -22,22 +19,9 @@ final class DeviceDomainController: ObservableObject {
         category: "FileProviderDomain"
     )
 
-    private var attemptedAutomaticRegistration = false
     private var isSynchronizingRealDevices = false
     private var pendingRealDevices: [MTPDeviceDescriptor]?
     private var isTerminating = false
-
-    var hasRegisteredDevices: Bool {
-        !registeredDeviceIDs.isEmpty
-    }
-
-    private var fixtureNames: String {
-        devices.map(\.displayName).joined(separator: " and ")
-    }
-
-    func isRegistered(_ device: FakeDeviceDescriptor) -> Bool {
-        registeredDeviceIDs.contains(device.stableID)
-    }
 
     func isRegistered(_ device: MTPDeviceDescriptor) -> Bool {
         registeredRealDeviceIDs.contains(device.stableID)
@@ -118,7 +102,6 @@ final class DeviceDomainController: ObservableObject {
             // next launch rescans USB and writes whatever is actually there.
             try? registry?.removeAllDevices()
 
-            registeredDeviceIDs = []
             registeredRealDeviceIDs = []
             Self.logger.info("Removed \(domains.count) domain(s) on quit")
         } catch {
@@ -128,6 +111,36 @@ final class DeviceDomainController: ObservableObject {
                 "Could not remove domains on quit: \(error.localizedDescription, privacy: .public)"
             )
         }
+    }
+
+    /// Removes any domain this app owns that is not a phone and not the
+    /// placeholder.
+    ///
+    /// One rule covers every domain earlier builds left behind: the single
+    /// `com.macmtp.pixel` domain, and the development fixture domains that used
+    /// to be connectable from the app window. A real device's domain is
+    /// recognisable from its identifier alone, so this is safe to run before
+    /// the first USB scan.
+    func removeStaleDomains() async {
+        do {
+            for domain in try await NSFileProviderManager.domains() where !Self.isCurrent(domain) {
+                _ = try await NSFileProviderManager.remove(domain, mode: .removeAll)
+                Self.logger.info(
+                    "Removed stale domain \(domain.identifier.rawValue, privacy: .public)"
+                )
+            }
+        } catch {
+            // A leftover Location is cosmetic, and the next launch tries again.
+            Self.logger.error(
+                "Could not sweep stale domains: \(error.localizedDescription, privacy: .public)"
+            )
+        }
+    }
+
+    private static func isCurrent(_ domain: NSFileProviderDomain) -> Bool {
+        let rawValue = domain.identifier.rawValue
+        return MTPDeviceDescriptor.matches(domainIdentifierRawValue: rawValue)
+            || PlaceholderDomain.matches(domainIdentifierRawValue: rawValue)
     }
 
     /// Deletes saved data that outlived the events meant to clear it.
@@ -239,20 +252,6 @@ final class DeviceDomainController: ObservableObject {
         }
     }
 
-    func registerAutomatically() async {
-        guard !attemptedAutomaticRegistration else { return }
-        attemptedAutomaticRegistration = true
-        do {
-            let removedCount = try await removeManagedDomains()
-            try await refreshRegisteredDevices()
-            statusMessage = removedCount == 0
-                ? "Development fixtures are available but disconnected."
-                : "Removed persistent development fixture domains."
-        } catch {
-            recordFailure("Could not prepare development fixtures", error: error)
-        }
-    }
-
     func resetFinderDomain(for device: MTPDeviceDescriptor) async {
         guard !resettingRealDeviceIDs.contains(device.stableID) else { return }
         resettingRealDeviceIDs.insert(device.stableID)
@@ -299,135 +298,14 @@ final class DeviceDomainController: ObservableObject {
         }
     }
 
-    func connectAll() async {
-        guard beginOperation(status: "Connecting fake devices…") else { return }
-        defer { isWorking = false }
-
-        do {
-            try await removeLegacyPixelDomainIfNeeded()
-            for device in devices {
-                try await addDomain(for: device)
-            }
-            try await refreshRegisteredDevices()
-            statusMessage = "\(fixtureNames) are registered."
-        } catch {
-            recordFailure("Could not connect all fake devices", error: error)
-        }
-    }
-
-    func setConnected(_ connected: Bool, for device: FakeDeviceDescriptor) async {
-        let action = connected ? "Connecting" : "Disconnecting"
-        guard beginOperation(status: "\(action) \(device.displayName)…") else { return }
-        defer { isWorking = false }
-
-        do {
-            if connected {
-                try await addDomain(for: device)
-            } else {
-                try await removeDomain(for: device)
-            }
-            try await refreshRegisteredDevices()
-            statusMessage = "\(device.displayName) is \(connected ? "connected" : "disconnected")."
-        } catch {
-            recordFailure("Could not \(connected ? "connect" : "disconnect") \(device.displayName)", error: error)
-        }
-    }
-
-    func removeAll() async {
-        guard beginOperation(status: "Removing fake devices…") else { return }
-        defer { isWorking = false }
-
-        do {
-            let removedCount = try await removeManagedDomains()
-            try await refreshRegisteredDevices()
-            statusMessage = removedCount == 0
-                ? "No fake devices are currently registered."
-                : "Removed \(removedCount) fake device domain\(removedCount == 1 ? "" : "s")."
-        } catch {
-            recordFailure("Could not remove fake devices", error: error)
-        }
-    }
-
-    func resetAll() async {
-        guard beginOperation(status: "Resetting fake devices…") else { return }
-        defer { isWorking = false }
-
-        do {
-            _ = try await removeManagedDomains()
-            for device in devices {
-                try await addDomain(for: device)
-            }
-            try await refreshRegisteredDevices()
-            statusMessage = "Reset \(fixtureNames)."
-        } catch {
-            recordFailure("Could not reset fake devices", error: error)
-        }
-    }
-
-    private func beginOperation(status: String) -> Bool {
-        guard !isWorking else { return false }
-        isWorking = true
-        errorMessage = nil
-        statusMessage = status
-        return true
-    }
-
-    private func addDomain(for device: FakeDeviceDescriptor) async throws {
-        let domain = Self.makeDomain(for: device)
-        Self.logger.info(
-            "Registering \(device.displayName, privacy: .public) as \(domain.identifier.rawValue, privacy: .public)"
-        )
-        // Re-adding the same stable identifier updates its display name and
-        // hidden state without creating a duplicate domain.
-        try await NSFileProviderManager.add(domain)
-    }
-
     private func addDomain(for device: MTPDeviceDescriptor) async throws {
         let domain = Self.makeDomain(for: device)
         Self.logger.info(
             "Registering real device \(device.displayName, privacy: .public) as \(domain.identifier.rawValue, privacy: .public)"
         )
+        // Re-adding the same stable identifier updates its display name and
+        // hidden state without creating a duplicate domain.
         try await NSFileProviderManager.add(domain)
-    }
-
-    private func removeDomain(for device: FakeDeviceDescriptor) async throws {
-        let domains = try await NSFileProviderManager.domains()
-        for domain in domains where domain.identifier.rawValue == device.domainIdentifierRawValue {
-            _ = try await NSFileProviderManager.remove(domain, mode: .removeAll)
-            Self.logger.info("Removed domain for \(device.displayName, privacy: .public)")
-        }
-    }
-
-    private func removeLegacyPixelDomainIfNeeded() async throws {
-        let domains = try await NSFileProviderManager.domains()
-        for domain in domains where domain.identifier == Self.legacyPixelIdentifier {
-            _ = try await NSFileProviderManager.remove(domain, mode: .removeAll)
-            Self.logger.info("Removed the legacy single-device Pixel domain")
-        }
-    }
-
-    private func removeManagedDomains() async throws -> Int {
-        let domains = try await NSFileProviderManager.domains()
-        let managed = domains.filter {
-            $0.identifier == Self.legacyPixelIdentifier
-                || FakeDeviceDescriptor.matching(
-                    domainIdentifierRawValue: $0.identifier.rawValue
-                ) != nil
-        }
-
-        for domain in managed {
-            _ = try await NSFileProviderManager.remove(domain, mode: .removeAll)
-        }
-        return managed.count
-    }
-
-    private func refreshRegisteredDevices() async throws {
-        let domains = try await NSFileProviderManager.domains()
-        registeredDeviceIDs = Set(domains.compactMap {
-            FakeDeviceDescriptor.matching(
-                domainIdentifierRawValue: $0.identifier.rawValue
-            )?.stableID
-        })
     }
 
     private func refreshRegisteredRealDevices() async throws {
@@ -441,29 +319,12 @@ final class DeviceDomainController: ObservableObject {
         )
     }
 
-    private func recordFailure(_ summary: String, error: Error) {
-        statusMessage = summary + "."
-        errorMessage = error.localizedDescription
-        Self.logger.error(
-            "\(summary, privacy: .public): \(error.localizedDescription, privacy: .public)"
-        )
-    }
-
     private static func makePlaceholderDomain() -> NSFileProviderDomain {
         let domain = NSFileProviderDomain(
             identifier: NSFileProviderDomainIdentifier(PlaceholderDomain.identifierRawValue),
             displayName: PlaceholderDomain.displayName
         )
         domain.isHidden = true
-        domain.supportsSyncingTrash = false
-        return domain
-    }
-
-    private static func makeDomain(for device: FakeDeviceDescriptor) -> NSFileProviderDomain {
-        let domain = NSFileProviderDomain(
-            identifier: NSFileProviderDomainIdentifier(device.domainIdentifierRawValue),
-            displayName: device.displayName
-        )
         domain.supportsSyncingTrash = false
         return domain
     }
