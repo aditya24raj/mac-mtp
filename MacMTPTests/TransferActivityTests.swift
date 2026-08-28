@@ -116,25 +116,6 @@ final class TransferActivityTests: XCTestCase {
         XCTAssertEqual(activity.recent.map(\.id), ["fresh"])
     }
 
-    func testAggregateProgressIgnoresTransfersWithNoKnownSize() {
-        let report = makeReport(
-            domain: "device",
-            heartbeat: start,
-            transfers: [
-                makeTransfer(id: "sized", totalBytes: 1000, transferredBytes: 250),
-                // Still waiting on its first byte. Counting it as an empty file
-                // would drag the ring backwards the moment a copy is queued.
-                makeTransfer(id: "unsized"),
-            ]
-        )
-
-        let activity = MTPTransferActivity(reports: [report], now: start)
-
-        XCTAssertEqual(activity.active.count, 2)
-        XCTAssertEqual(activity.totalBytes, 1000)
-        XCTAssertEqual(activity.fractionCompleted ?? 0, 0.25, accuracy: 0.0001)
-    }
-
     func testFailuresAreFailuresOnly() {
         let report = makeReport(
             domain: "device",
@@ -156,7 +137,6 @@ final class TransferActivityTests: XCTestCase {
         let activity = MTPTransferActivity(reports: [], now: start)
 
         XCTAssertFalse(activity.isTransferring)
-        XCTAssertNil(activity.fractionCompleted)
     }
 
     // MARK: - Rate and time remaining

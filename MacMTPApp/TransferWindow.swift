@@ -37,13 +37,12 @@ final class TransferWindowController: NSObject, ObservableObject, NSWindowDelega
         guard self.monitor == nil else { return }
         self.monitor = monitor
 
-        // Keyed on the names, not just how many there are: one file finishing
-        // as another starts keeps the count at one while the height changes,
-        // because the new name may wrap where the old one did not. Paired with
-        // the run's plurality, which decides whether the name block is held
-        // open at two lines and so changes the height on its own.
-        monitor.$rows
-            .map { $0.map(\.snapshot.itemName).joined(separator: "\u{0}") }
+        // Keyed on the name: one file finishing as another starts leaves a row
+        // present while its height changes, because the new name may wrap where
+        // the old one did not. Paired with the run's plurality, which decides
+        // whether the name block is held open at two lines.
+        monitor.$row
+            .map { $0?.snapshot.itemName ?? "" }
             .combineLatest(monitor.$isMultiFileRun)
             .map { "\($1)\u{0}\($0)" }
             .removeDuplicates()
@@ -167,7 +166,7 @@ final class TransferWindowController: NSObject, ObservableObject, NSWindowDelega
         panel.setContentSize(
             NSSize(
                 width: TransferWindowContent.defaultWidth,
-                height: TransferWindowContent.contentHeight(for: [], failures: [])
+                height: TransferWindowContent.contentHeight(for: nil, failures: [])
             )
         )
         panel.center()
@@ -177,7 +176,7 @@ final class TransferWindowController: NSObject, ObservableObject, NSWindowDelega
         return panel
     }
 
-    /// Sizes the panel to the rows it is showing.
+    /// Sizes the panel to the row and failures it is showing.
     ///
     /// Arithmetic rather than a question put to SwiftUI: `sizeThatFits` on the
     /// hosting controller is the same re-entrant query that `.preferredContentSize`
@@ -187,7 +186,7 @@ final class TransferWindowController: NSObject, ObservableObject, NSWindowDelega
         guard let window, let monitor else { return }
 
         let height = TransferWindowContent.contentHeight(
-            for: monitor.rows,
+            for: monitor.row,
             failures: monitor.unseenFailures,
             minimumNameLines: monitor.isMultiFileRun ? 2 : 1
         )
@@ -204,7 +203,7 @@ final class TransferWindowController: NSObject, ObservableObject, NSWindowDelega
 
         // Growing happens at once — a row with nowhere to be drawn is worse
         // than a window a little too tall — but shrinking waits. Copying
-        // several files at a time takes rows away and gives them back faster
+        // several files at a time replaces the row faster
         // than anyone can read them, and a window that followed each one
         // jumped on the screen the whole time. The delayed pass recomputes,
         // so a shrink only lands once the smaller size has held.
@@ -340,25 +339,26 @@ struct TransferWindowContent: View {
     /// space under a short name and buys a window that does not move.
     @MainActor
     static func contentHeight(
-        for entries: [MTPTransferActivity.Entry],
+        for entry: MTPTransferActivity.Entry?,
         failures: [MTPTransferActivity.Entry],
         minimumNameLines: Int = 1
     ) -> CGFloat {
-        guard !entries.isEmpty || !failures.isEmpty else {
+        guard entry != nil || !failures.isEmpty else {
             return topInset + PanelTransferRow.height(nameLines: 1) + bottomInset
         }
-        let rows = entries.reduce(CGFloat.zero) { total, entry in
-            total + PanelTransferRow.height(
+        let row = entry.map { entry in
+            PanelTransferRow.height(
                 nameLines: max(minimumNameLines, nameLineCount(for: entry))
             )
-        }
+        } ?? 0
         let failed = failures.reduce(CGFloat.zero) { total, entry in
             total + PanelFailureRow.height(nameLines: nameLineCount(for: entry))
         }
+        let rowCount = (entry == nil ? 0 : 1) + failures.count
         return topInset
-            + rows
+            + row
             + failed
-            + CGFloat(entries.count + failures.count - 1) * rowSpacing
+            + CGFloat(rowCount - 1) * rowSpacing
             + bottomInset
     }
 
@@ -376,12 +376,10 @@ struct TransferWindowContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Self.rowSpacing) {
-            // Keyed by position rather than by transfer. In a run of small
-            // files the top row is replaced several times a second, and giving
-            // each file its own identity has SwiftUI tear the row down and
-            // build a new one every time instead of redrawing the one already
-            // there — which is the flicker itself, not just its cause.
-            ForEach(Array(monitor.rows.enumerated()), id: \.offset) { _, entry in
+            // An ordinary conditional keeps the row in place as a run advances
+            // through small files instead of assigning each transfer a new
+            // collection identity.
+            if let entry = monitor.row {
                 PanelTransferRow(
                     entry: entry,
                     bytesPerSecond: monitor.bytesPerSecond(for: entry),
@@ -395,7 +393,7 @@ struct TransferWindowContent: View {
                 PanelFailureRow(entry: entry)
             }
 
-            if monitor.rows.isEmpty, monitor.unseenFailures.isEmpty {
+            if monitor.row == nil, monitor.unseenFailures.isEmpty {
                 Text("No transfers in progress")
                     .font(.system(size: PanelTransferRow.bodyFontSize))
                     .foregroundStyle(.secondary)

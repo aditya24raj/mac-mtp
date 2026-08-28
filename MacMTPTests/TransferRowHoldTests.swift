@@ -35,7 +35,7 @@ final class TransferRowHoldTests: XCTestCase {
 
         hold.update(with: MTPTransferActivity(active: [moving, queued]), now: start)
 
-        XCTAssertEqual(hold.rows.map(\.id), ["a"])
+        XCTAssertEqual(hold.row?.id, "a")
     }
 
     /// Nothing has moved yet at the start of a copy; the oldest is the one the
@@ -47,7 +47,7 @@ final class TransferRowHoldTests: XCTestCase {
 
         hold.update(with: MTPTransferActivity(active: [first, second]), now: start)
 
-        XCTAssertEqual(hold.rows.map(\.id), ["a"])
+        XCTAssertEqual(hold.row?.id, "a")
     }
 
     func testFilesQueuedBehindTheRowMakeItARunOfSeveral() {
@@ -101,24 +101,24 @@ final class TransferRowHoldTests: XCTestCase {
 
         hold.update(with: MTPTransferActivity(), now: start + TransferRowHold.holdInterval + 1)
 
-        XCTAssertTrue(hold.rows.isEmpty)
+        XCTAssertNil(hold.row)
         XCTAssertFalse(hold.isMultiFile)
     }
 
     /// The flicker itself: copying a folder of small files is a run of separate
     /// fetches, and between two of them the reports say nothing is active.
-    func testTheGapBetweenTwoFilesDoesNotEmptyTheRows() {
+    func testTheGapBetweenTwoFilesDoesNotEmptyTheRow() {
         var hold = TransferRowHold()
         hold.update(with: MTPTransferActivity(active: [entry("a")]), now: start)
 
         let done = entry("a", state: .completed, transferredBytes: 100)
         hold.update(with: MTPTransferActivity(recent: [done]), now: start + 0.1)
 
-        XCTAssertEqual(hold.rows.map(\.id), ["a"])
+        XCTAssertEqual(hold.row?.id, "a")
         // Drawn from the finished snapshot, so the bar reads full rather than
         // stopping wherever the last callback left it.
-        XCTAssertEqual(hold.rows.first?.snapshot.transferredBytes, 100)
-        XCTAssertEqual(hold.rows.first?.snapshot.state, .completed)
+        XCTAssertEqual(hold.row?.snapshot.transferredBytes, 100)
+        XCTAssertEqual(hold.row?.snapshot.state, .completed)
     }
 
     func testTheNextFileReplacesTheHeldRowAtOnce() {
@@ -132,7 +132,7 @@ final class TransferRowHoldTests: XCTestCase {
             now: start + 0.2
         )
 
-        XCTAssertEqual(hold.rows.map(\.id), ["b"])
+        XCTAssertEqual(hold.row?.id, "b")
     }
 
     func testAHeldRowGoesAwayOnceTheHoldExpires() {
@@ -143,7 +143,7 @@ final class TransferRowHoldTests: XCTestCase {
 
         let expired = start + TransferRowHold.holdInterval + 0.1
         XCTAssertTrue(hold.update(with: MTPTransferActivity(recent: [done]), now: expired))
-        XCTAssertTrue(hold.rows.isEmpty)
+        XCTAssertNil(hold.row)
     }
 
     /// Nothing to hold: a bar left standing where a cancelled transfer stopped
@@ -155,7 +155,7 @@ final class TransferRowHoldTests: XCTestCase {
         let cancelled = entry("a", state: .cancelled)
         hold.update(with: MTPTransferActivity(recent: [cancelled]), now: start + 0.1)
 
-        XCTAssertTrue(hold.rows.isEmpty)
+        XCTAssertNil(hold.row)
     }
 
     func testUnchangedActivityDoesNotReportAChange() {

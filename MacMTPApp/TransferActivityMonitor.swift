@@ -23,7 +23,7 @@ final class TransferActivityMonitor: ObservableObject {
     /// What the panel draws: at most one row — the transfer actually moving
     /// bytes — held still across the gaps between the files of one copy.
     /// Separate from `activity`, which stays a faithful reading of the reports.
-    @Published private(set) var rows: [MTPTransferActivity.Entry] = []
+    @Published private(set) var row: MTPTransferActivity.Entry?
     /// Whether that row is one file out of several. The panel says so in its
     /// title, which is the only place a copy of a folder is distinguishable
     /// from a copy of one file now that both draw a single row.
@@ -105,7 +105,7 @@ final class TransferActivityMonitor: ObservableObject {
 
     private func apply(_ reports: [MTPTransferReport]) {
         isReading = false
-        let wasShowingRows = !rows.isEmpty
+        let wasShowingRow = row != nil
         let now = Date()
         let activity = MTPTransferActivity(reports: reports, now: now)
         estimator.update(with: activity)
@@ -115,8 +115,8 @@ final class TransferActivityMonitor: ObservableObject {
             self.activity = activity
         }
         if hold.update(with: activity, now: now) {
-            if rows != hold.rows {
-                rows = hold.rows
+            if row != hold.row {
+                row = hold.row
             }
             if isMultiFileRun != hold.isMultiFile {
                 isMultiFileRun = hold.isMultiFile
@@ -132,13 +132,13 @@ final class TransferActivityMonitor: ObservableObject {
             unseenFailures = unseen
         }
 
-        // Keyed on the rows rather than on `isTransferring`, for two reasons.
+        // Keyed on the row rather than on `isTransferring`, for two reasons.
         // The fast timer is what expires a held row, and it also stops the
         // interval from being torn down and rebuilt once per file across a run
         // of small ones.
-        let isShowingRows = !rows.isEmpty
-        if isShowingRows != wasShowingRows {
-            scheduleTimer(interval: isShowingRows ? Self.activeInterval : Self.idleInterval)
+        let isShowingRow = row != nil
+        if isShowingRow != wasShowingRow {
+            scheduleTimer(interval: isShowingRow ? Self.activeInterval : Self.idleInterval)
         }
     }
 

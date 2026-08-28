@@ -1,6 +1,6 @@
 import Foundation
 
-/// Keeps the transfers panel's rows still while a copy runs.
+/// Keeps the transfers panel's row still while a copy runs.
 ///
 /// Copying a folder of small files is not one transfer. It is a run of very
 /// short ones with gaps between them: each file is begun, finished, and gone
@@ -26,7 +26,7 @@ struct TransferRowHold {
     /// the window rather than after it.
     static let holdInterval: TimeInterval = TransferWindowAutomation.closeDelay
 
-    private(set) var rows: [MTPTransferActivity.Entry] = []
+    private(set) var row: MTPTransferActivity.Entry?
     /// Whether the run on screen has covered more than one file. Latched for
     /// the length of the run rather than read off the moment: a copy drains to
     /// its last file, and a title that dropped back to the singular there would
@@ -43,32 +43,32 @@ struct TransferRowHold {
     /// move.
     @discardableResult
     mutating func update(with activity: MTPTransferActivity, now: Date) -> Bool {
-        let updated: [MTPTransferActivity.Entry]
+        let updated: MTPTransferActivity.Entry?
 
         if let primary = activity.primary {
             expiry = nil
             // Every active transfer counts towards the run, not just the one
             // being drawn: the others are the same copy, queued behind it.
             runIdentifiers.formUnion(activity.active.map(\.id))
-            updated = [primary]
+            updated = primary
         } else if let expiry {
-            updated = now < expiry ? finished(rows, in: activity) : []
-        } else if !rows.isEmpty {
-            let held = finished(rows, in: activity)
-            expiry = held.isEmpty ? nil : now.addingTimeInterval(Self.holdInterval)
+            updated = now < expiry ? finished(row, in: activity) : nil
+        } else if row != nil {
+            let held = finished(row, in: activity)
+            expiry = held == nil ? nil : now.addingTimeInterval(Self.holdInterval)
             updated = held
         } else {
-            updated = []
+            updated = nil
         }
 
-        if updated.isEmpty {
+        if updated == nil {
             expiry = nil
             runIdentifiers.removeAll()
         }
 
         let isMultiFile = runIdentifiers.count > 1
-        guard updated != rows || isMultiFile != self.isMultiFile else { return false }
-        rows = updated
+        guard updated != row || isMultiFile != self.isMultiFile else { return false }
+        row = updated
         self.isMultiFile = isMultiFile
         return true
     }
@@ -78,13 +78,12 @@ struct TransferRowHold {
     /// leave a bar standing where it stopped as if it were still moving, and a
     /// failure has its own row that says what happened.
     private func finished(
-        _ held: [MTPTransferActivity.Entry],
+        _ held: MTPTransferActivity.Entry?,
         in activity: MTPTransferActivity
-    ) -> [MTPTransferActivity.Entry] {
-        let completed = Dictionary(
-            activity.recent.filter { $0.snapshot.state == .completed }.map { ($0.id, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        return held.compactMap { completed[$0.id] }
+    ) -> MTPTransferActivity.Entry? {
+        guard let held else { return nil }
+        return activity.recent.first {
+            $0.id == held.id && $0.snapshot.state == .completed
+        }
     }
 }

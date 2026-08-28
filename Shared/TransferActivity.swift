@@ -103,7 +103,6 @@ struct MTPTransferReport: Codable, Sendable, Equatable {
 
     let domainIdentifier: String
     var deviceName: String
-    var processIdentifier: Int32
     /// Refreshed on a timer while a transfer is active. A report whose
     /// heartbeat has stopped is how a reader identifies transfers abandoned by
     /// an extension the system killed mid-download; without it, a phone that
@@ -114,13 +113,11 @@ struct MTPTransferReport: Codable, Sendable, Equatable {
     init(
         domainIdentifier: String,
         deviceName: String,
-        processIdentifier: Int32 = ProcessInfo.processInfo.processIdentifier,
         heartbeat: Date,
         transfers: [MTPTransferSnapshot] = []
     ) {
         self.domainIdentifier = domainIdentifier
         self.deviceName = deviceName
-        self.processIdentifier = processIdentifier
         self.heartbeat = heartbeat
         self.transfers = transfers
     }
@@ -230,27 +227,6 @@ struct MTPTransferActivity: Sendable, Equatable {
         recent.filter { $0.snapshot.state == .failed }
     }
 
-    var transferredBytes: UInt64 {
-        measurable.reduce(0) { $0 + $1.snapshot.transferredBytes }
-    }
-
-    var totalBytes: UInt64 {
-        measurable.reduce(0) { $0 + $1.snapshot.totalBytes }
-    }
-
-    /// Progress across every active transfer whose size is known. `nil` while no
-    /// size is known yet.
-    var fractionCompleted: Double? {
-        let total = totalBytes
-        guard total > 0 else { return nil }
-        return min(1, Double(transferredBytes) / Double(total))
-    }
-
-    /// Transfers that can contribute to an aggregate. One whose size is still
-    /// unknown would otherwise drag the total down as if it were empty.
-    private var measurable: [Entry] {
-        active.filter { $0.snapshot.totalBytes > 0 }
-    }
 }
 
 /// Byte rate for an in-flight transfer, smoothed across reports.
