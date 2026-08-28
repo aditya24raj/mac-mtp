@@ -5,7 +5,6 @@ struct ContentView: View {
 
     @ObservedObject var domainController: DeviceDomainController
     @ObservedObject var discoveryController: MTPDeviceDiscoveryController
-    @ObservedObject var transferWindow: TransferWindowController
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -13,7 +12,6 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     header
                     realDeviceSection
-                    transferProgressSection
                 }
                 .padding(22)
             }
@@ -161,17 +159,6 @@ struct ContentView: View {
             Spacer()
         }
         .padding(.vertical, 6)
-    }
-
-    private var transferProgressSection: some View {
-        GroupBox {
-            Button("Open Transfers Window") {
-                transferWindow.showOnRequest()
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } label: {
-            Label("Copy progress", systemImage: "arrow.down.circle")
-        }
     }
 
     private var reportProblemButton: some View {

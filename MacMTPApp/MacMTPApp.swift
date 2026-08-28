@@ -19,8 +19,7 @@ struct MacMTPApp: App {
         Window("Mac MTP", id: Self.mainWindowIdentifier) {
             ContentView(
                 domainController: domainController,
-                discoveryController: discoveryController,
-                transferWindow: transferWindow
+                discoveryController: discoveryController
             )
                 .task {
                     appDelegate.configure(
@@ -48,6 +47,12 @@ struct MacMTPApp: App {
                 // later USB detach must still remove the Finder domain.
         }
         .commands {
+            CommandGroup(after: .windowArrangement) {
+                Button("Transfers") {
+                    transferWindow.showOnRequest()
+                }
+            }
+
             // Beside About, where macOS users look for this. Nothing here
             // depends on the main window, so the item works with every window
             // closed — which is the normal state for this app once a phone is
