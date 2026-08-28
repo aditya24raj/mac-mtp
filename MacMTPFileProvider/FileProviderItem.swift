@@ -95,14 +95,7 @@ final class FileProviderItem: NSObject, NSFileProviderItem, @unchecked Sendable 
             return .folder
         case .file:
             let fileExtension = (model.name as NSString).pathExtension.lowercased()
-            switch fileExtension {
-            case "txt":
-                return .plainText
-            case "jpg", "jpeg":
-                return .jpeg
-            default:
-                return UTType(filenameExtension: fileExtension) ?? .data
-            }
+            return UTType(filenameExtension: fileExtension) ?? .data
         }
     }
 
@@ -110,8 +103,20 @@ final class FileProviderItem: NSObject, NSFileProviderItem, @unchecked Sendable 
         model?.size.map(NSNumber.init(value:))
     }
 
+    /// Stands in for a creation date nothing here knows.
+    ///
+    /// MTP carries one, but reading it costs a folder-scoped transaction per
+    /// property and the bulk listing path deliberately does not ask — see the
+    /// note on DateModified in `LibMTPBackend.bulkChildren`. A fixed date is
+    /// used rather than `nil` so the value is the same on every enumeration of
+    /// the same item: it also backs `contentModificationDate` for an item read
+    /// through that path, and a value that moved would make Finder treat
+    /// unchanged items as modified. 2025-01-01 UTC, chosen only for being
+    /// obviously not a real timestamp.
+    private static let placeholderDate = Date(timeIntervalSince1970: 1_735_689_600)
+
     var creationDate: Date? {
-        Date(timeIntervalSince1970: 1_735_689_600)
+        Self.placeholderDate
     }
 
     var contentModificationDate: Date? {

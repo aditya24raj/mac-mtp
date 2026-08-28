@@ -11,7 +11,7 @@ enum MTPItemKind: String, Codable, Hashable, Sendable {
 }
 
 /// Backend-owned metadata shaped like an MTP object rather than a filesystem path.
-struct MTPItem: Codable, Hashable, Sendable {
+struct MTPItem: Hashable, Sendable {
     let id: MTPItemID
     private let storageName: String?
     let kind: MTPItemKind
@@ -20,6 +20,10 @@ struct MTPItem: Codable, Hashable, Sendable {
 
     var storageID: UInt32 { id.storageID }
     var parentID: MTPItemID? { id.parent }
+    /// The force-unwrap is total across the two initializers below, which are
+    /// the only ones: an object identifier always has a last component, and the
+    /// storage initializer is the only one that leaves `id.name` nil — and the
+    /// only one that sets `storageName`.
     var name: String { id.name ?? storageName! }
 
     init(
@@ -43,56 +47,6 @@ struct MTPItem: Codable, Hashable, Sendable {
         kind = .storage
         size = nil
         modificationDate = nil
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case kind
-        case size
-        case modificationDate
-    }
-
-    init(from decoder: Decoder) throws {
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        let id = try values.decode(MTPItemID.self, forKey: .id)
-        let kind = try values.decode(MTPItemKind.self, forKey: .kind)
-        let encodedName = try values.decodeIfPresent(String.self, forKey: .name)
-
-        switch id.kind {
-        case .storage:
-            guard kind == .storage, let encodedName else {
-                throw DecodingError.dataCorruptedError(
-                    forKey: .id,
-                    in: values,
-                    debugDescription: "A storage item requires a name and storage kind."
-                )
-            }
-            storageName = encodedName
-        case .object:
-            guard kind != .storage, encodedName == nil || encodedName == id.name else {
-                throw DecodingError.dataCorruptedError(
-                    forKey: .id,
-                    in: values,
-                    debugDescription: "Object identity metadata disagrees with its identifier."
-                )
-            }
-            storageName = nil
-        }
-
-        self.id = id
-        self.kind = kind
-        size = try values.decodeIfPresent(UInt64.self, forKey: .size)
-        modificationDate = try values.decodeIfPresent(Date.self, forKey: .modificationDate)
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var values = encoder.container(keyedBy: CodingKeys.self)
-        try values.encode(id, forKey: .id)
-        try values.encodeIfPresent(storageName, forKey: .name)
-        try values.encode(kind, forKey: .kind)
-        try values.encodeIfPresent(size, forKey: .size)
-        try values.encodeIfPresent(modificationDate, forKey: .modificationDate)
     }
 }
 

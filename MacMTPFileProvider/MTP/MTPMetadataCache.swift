@@ -1,5 +1,4 @@
 import Foundation
-import OSLog
 
 /// Durable metadata learned while browsing a device.
 ///
@@ -66,7 +65,7 @@ final class MTPMetadataCache: @unchecked Sendable {
         orderedRootIDs = rootItems.map(\.id)
         rootIDs = Set(orderedRootIDs)
 
-        let logger = Logger(subsystem: "dev.macmtp.prototype", category: "extension")
+        let logger = ProviderLog.lifecycle
 
         // An expired snapshot is deleted rather than merely ignored. What it
         // holds is an index of the phone's file tree, so leaving a file this
@@ -88,7 +87,7 @@ final class MTPMetadataCache: @unchecked Sendable {
                 from: Data(contentsOf: snapshotURL)
             ))?.compactMap(\.item) ?? []
             logger.info(
-                "Decoded \(storedItems.count, privacy: .public) snapshot items in \((DispatchTime.now().uptimeNanoseconds &- decodeStart.uptimeNanoseconds) / 1_000_000, privacy: .public) ms"
+                "Decoded \(storedItems.count, privacy: .public) snapshot items in \(DispatchTime.millisecondsSince(decodeStart), privacy: .public) ms"
             )
         }
         itemsByID = Dictionary(storedItems.map { ($0.id, $0) }) { _, latest in latest }

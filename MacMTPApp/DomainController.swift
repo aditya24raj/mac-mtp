@@ -1,7 +1,6 @@
 import Combine
 import FileProvider
 import Foundation
-import OSLog
 
 /// Keeps Finder's list of Locations matching the phones that are plugged in.
 ///
@@ -14,10 +13,7 @@ final class DeviceDomainController: ObservableObject {
     @Published private(set) var realDeviceErrorMessage: String?
     @Published private(set) var resettingRealDeviceIDs: Set<String> = []
 
-    private static let logger = Logger(
-        subsystem: Bundle.main.bundleIdentifier ?? "com.macmtp.app",
-        category: "FileProviderDomain"
-    )
+    private static let logger = AppLog.domains
 
     private var isSynchronizingRealDevices = false
     private var pendingRealDevices: [MTPDeviceDescriptor]?

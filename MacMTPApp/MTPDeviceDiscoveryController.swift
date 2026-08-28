@@ -1,5 +1,4 @@
 import Foundation
-import OSLog
 
 @MainActor
 final class MTPDeviceDiscoveryController: ObservableObject {
@@ -48,10 +47,7 @@ final class MTPDeviceDiscoveryController: ObservableObject {
     /// the caller is about to publish is not the stale one it started with.
     private var hasPendingRescan = false
 
-    private static let logger = Logger(
-        subsystem: Bundle.main.bundleIdentifier ?? "dev.macmtp.app",
-        category: "MTPDiscovery"
-    )
+    private static let logger = AppLog.discovery
 
     init(discovery: (any MTPDeviceDiscovering)? = nil) {
         let cachedDevices = (try? MTPDeviceRegistry.live().loadDevices()) ?? []

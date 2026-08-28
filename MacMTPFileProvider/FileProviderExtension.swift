@@ -319,8 +319,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
             let start = DispatchTime.now()
             var served = 0
             defer {
-                let elapsed = (DispatchTime.now().uptimeNanoseconds &- start.uptimeNanoseconds)
-                    / 1_000_000
+                let elapsed = DispatchTime.millisecondsSince(start)
                 ProviderLog.fetch.info(
                     "Served \(served, privacy: .public)/\(itemIdentifiers.count, privacy: .public) thumbnails in \(elapsed, privacy: .public) ms"
                 )

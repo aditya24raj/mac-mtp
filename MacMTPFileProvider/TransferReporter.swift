@@ -26,7 +26,7 @@ final class TransferReporter: @unchecked Sendable {
     private let flushInterval: TimeInterval
     private let heartbeatInterval: TimeInterval?
     private let now: @Sendable () -> Date
-    private let queue = DispatchQueue(label: "mac-mtp.transfer-reporter", qos: .utility)
+    private let queue = DispatchQueue(label: "dev.mac-mtp.transfer-reporter", qos: .utility)
     private let lock = NSLock()
     private var report: MTPTransferReport
     private var lastFlush = Date.distantPast

@@ -15,6 +15,7 @@
 		BA0000000000000000000006 /* LibMTPDeviceDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000005 /* LibMTPDeviceDiscovery.swift */; };
 		BA0000000000000000000007 /* MTPDeviceDiscoveryController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000006 /* MTPDeviceDiscoveryController.swift */; };
 		BA0000000000000000000008 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000008 /* AppDelegate.swift */; };
+		BA0000000000000000000030 /* AppLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000030 /* AppLog.swift */; };
 		BA0000000000000000000009 /* TransferActivityMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000009 /* TransferActivityMonitor.swift */; };
 		BA0000000000000000000011 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000002 /* UniformTypeIdentifiers.framework */; };
 		BA0000000000000000000012 /* TransferWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000011 /* TransferWindow.swift */; };
@@ -137,6 +138,7 @@
 		A10000000000000000000006 /* MTPDeviceDiscoveryController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceDiscoveryController.swift; sourceTree = "<group>"; };
 		A10000000000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A10000000000000000000008 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		A10000000000000000000030 /* AppLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLog.swift; sourceTree = "<group>"; };
 		A10000000000000000000009 /* TransferActivityMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferActivityMonitor.swift; sourceTree = "<group>"; };
 		A10000000000000000000011 /* TransferWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferWindow.swift; sourceTree = "<group>"; };
 		A10000000000000000000012 /* TransferWindowAutomation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferWindowAutomation.swift; sourceTree = "<group>"; };
@@ -260,6 +262,7 @@
 			children = (
 				A10000000000000000000001 /* MacMTPApp.swift */,
 				A10000000000000000000008 /* AppDelegate.swift */,
+				A10000000000000000000030 /* AppLog.swift */,
 				A10000000000000000000020 /* AcknowledgementsView.swift */,
 				A10000000000000000000002 /* ContentView.swift */,
 				A10000000000000000000003 /* DomainController.swift */,
@@ -512,6 +515,7 @@
 				BS0000000000000000000013 /* TransferActivity.swift in Sources */,
 				BA0000000000000000000001 /* MacMTPApp.swift in Sources */,
 				BA0000000000000000000008 /* AppDelegate.swift in Sources */,
+				BA0000000000000000000030 /* AppLog.swift in Sources */,
 				BA0000000000000000000020 /* AcknowledgementsView.swift in Sources */,
 				BA0000000000000000000002 /* ContentView.swift in Sources */,
 				BA0000000000000000000003 /* DomainController.swift in Sources */,

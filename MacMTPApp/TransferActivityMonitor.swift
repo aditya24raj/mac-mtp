@@ -1,5 +1,4 @@
 import Foundation
-import OSLog
 
 /// Watches the shared App Group for transfer reports and keeps the Transfers
 /// panel in step with them.
@@ -34,8 +33,8 @@ final class TransferActivityMonitor: ObservableObject {
     @Published private(set) var unseenFailures: [MTPTransferActivity.Entry] = []
 
     private let store: MTPTransferActivityStore?
-    private let log = Logger(subsystem: "dev.macmtp.prototype", category: "transfers")
-    private let readQueue = DispatchQueue(label: "mac-mtp.transfer-monitor", qos: .utility)
+    private let log = AppLog.transfers
+    private let readQueue = DispatchQueue(label: "dev.mac-mtp.transfer-monitor", qos: .utility)
     private var estimator = MTPTransferRateEstimator()
     private var hold = TransferRowHold()
     private var observation: MTPTransferActivityObservation?

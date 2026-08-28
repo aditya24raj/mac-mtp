@@ -1,16 +1,12 @@
 import CLibMTP
 import Foundation
-import OSLog
 
 enum USBHotplugEvent: Sendable {
     case deviceArrived
     case deviceLeft
 }
 
-private let hotplugLogger = Logger(
-    subsystem: Bundle.main.bundleIdentifier ?? "dev.macmtp.app",
-    category: "USBHotplug"
-)
+private let hotplugLogger = AppLog.usb
 
 /// Boxes the stream continuation so it can travel through libusb's
 /// `void *user_data` and be resurrected inside the C callback, which is a plain

@@ -2,15 +2,17 @@ import CLibMTP
 import Darwin
 import Dispatch
 import Foundation
-import OSLog
 
 final class LibMTPBackend: MTPBackend, @unchecked Sendable {
-    private static let logger = Logger(
-        subsystem: "dev.macmtp.prototype",
-        category: "mtp-backend"
-    )
-    /// The parent handle MTP uses for objects sitting directly in a storage.
-    private static let rootParentHandle = UInt32.max
+    private static let logger = ProviderLog.backend
+    /// The parent handle to *name* when listing a storage root, or when
+    /// creating something in one.
+    ///
+    /// `LIBMTP_FILES_AND_FOLDERS_ROOT`. Deliberately not the same value as
+    /// `MTPEventFolderResolution.reportedRootParent`, which is what the device
+    /// says a root child's parent is; see the comment there, and
+    /// `writeParentHandle(for:)` below for what happens if the two are swapped.
+    private static let writeRootParentSentinel = UInt32.max
 
     private let cache: MTPMetadataCache
     private let listings = MTPFolderCache()
@@ -21,7 +23,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
     private let storageRoots: [UInt32: MTPItemID]
     private let eventReader: LibMTPEventReader
     private let eventPumpQueue = DispatchQueue(
-        label: "dev.macmtp.prototype.device-events"
+        label: "dev.mac-mtp.device-events"
     )
     private let eventLock = NSLock()
     private let retryPolicy = MTPRefreshRetryPolicy()
@@ -334,7 +336,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
             let storageID = file.pointee.storage_id
             LIBMTP_destroy_file_t(file)
 
-            let isKnown = parentHandle == MTPEventFolderResolution.rootParentHandle
+            let isKnown = parentHandle == MTPEventFolderResolution.reportedRootParent
                 || knownFolderHandles.contains(parentHandle)
             let parentPath: MTPItemID? = isKnown
                 ? nil
@@ -365,8 +367,11 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         var components: [String] = []
         var current = handle
         for _ in 0..<MTPTuning.maximumParentWalk {
-            if current == MTPEventFolderResolution.rootParentHandle
-                || current == rootParentHandle {
+            // Both spellings of "the storage root": the value the device
+            // reports for a root child, and the sentinel this build names when
+            // it asks about one. A walk can arrive at either.
+            if current == MTPEventFolderResolution.reportedRootParent
+                || current == writeRootParentSentinel {
                 return MTPItemID(
                     storageID: storageID,
                     components: root.components + components
@@ -990,7 +995,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
     /// "PTP Invalid Object Handle" — measured on a Pixel 6a, where creating a
     /// folder at the storage root failed on 0 and succeeded on the sentinel.
     private func writeParentHandle(for parent: MTPItemID) async throws -> UInt32 {
-        guard parent.kind == .object else { return Self.rootParentHandle }
+        guard parent.kind == .object else { return Self.writeRootParentSentinel }
         let container = try await item(for: parent)
         guard container.kind.isContainer else {
             throw MTPBackendError.notAContainer(parent)
@@ -1117,7 +1122,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
 
         let folderHandle: UInt32
         if folderID.kind == .storage {
-            folderHandle = Self.rootParentHandle
+            folderHandle = Self.writeRootParentSentinel
         } else if let resolved = try await resolveHandle(for: folderID) {
             folderHandle = resolved
         } else {
@@ -1134,7 +1139,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
             )
         }
         Self.logger.info(
-            "Listed \(handles.count) child handles in \(Self.milliseconds(since: listingStart)) ms"
+            "Listed \(handles.count) child handles in \(DispatchTime.millisecondsSince(listingStart)) ms"
         )
 
         var items: [MTPItem]
@@ -1162,7 +1167,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
                 )
             }
             Self.logger.info(
-                "Read \(read.items.count) items with per-object metadata in \(Self.milliseconds(since: perItemStart)) ms"
+                "Read \(read.items.count) items with per-object metadata in \(DispatchTime.millisecondsSince(perItemStart)) ms"
             )
             items = read.items
             handlesByName = read.handlesByName
@@ -1373,7 +1378,7 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         Self.logger.info(
             """
             Loaded \(live.count) items with bulk folder metadata in \
-            \(Self.milliseconds(since: bulkStart)) ms \
+            \(DispatchTime.millisecondsSince(bulkStart)) ms \
             over \(bulk.transactions) USB transaction(s)
             """
         )
@@ -1511,10 +1516,6 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
                 ? Date(timeIntervalSince1970: TimeInterval(file.modificationdate))
                 : nil
         )
-    }
-
-    private static func milliseconds(since start: DispatchTime) -> Int {
-        Int((DispatchTime.now().uptimeNanoseconds &- start.uptimeNanoseconds) / 1_000_000)
     }
 
 }
@@ -1870,10 +1871,6 @@ private final class LibMTPEventReader: @unchecked Sendable {
 
     func drain() -> MTPDeviceEventQueue.Batch {
         events.drain()
-    }
-
-    func removeAll() {
-        events.removeAll()
     }
 
     private static func translate(

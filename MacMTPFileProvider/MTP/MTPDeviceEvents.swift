@@ -73,13 +73,6 @@ final class MTPDeviceEventQueue: @unchecked Sendable {
             return batch
         }
     }
-
-    func removeAll() {
-        lock.withLock {
-            pending.removeAll()
-            overflowed = false
-        }
-    }
 }
 
 /// What one cached folder listing contributes to resolving an event's handle.
@@ -141,14 +134,17 @@ struct MTPAddedObject: Sendable, Equatable {
 /// Deliberately free of both libmtp and File Provider: everything it needs has
 /// already been read off the device by the time it runs.
 enum MTPEventFolderResolution {
-    /// Handle a responder uses for "this object sits in a storage root".
+    /// The parent handle a responder *reports* for an object sitting directly
+    /// in a storage root.
     ///
     /// A depth-one property query reports root children with `ParentObject` 0,
-    /// and `LIBMTP_Get_Filemetadata` agrees, so an added object at the top of a
-    /// storage arrives with this rather than with the root sentinel that
-    /// *creating* one takes. The two are not interchangeable — see the note on
-    /// creation in the README.
-    static let rootParentHandle: UInt32 = 0
+    /// and `LIBMTP_Get_Filemetadata` agrees. This is not the value the device
+    /// *accepts* when creating an object at a storage root — that is
+    /// `LibMTPBackend.writeRootParentSentinel`, which is `UInt32.max`. The two
+    /// are deliberately named apart because they are both "the storage root"
+    /// and substituting one for the other fails in a way that looks like a
+    /// device fault. See the note on creation in the README.
+    static let reportedRootParent: UInt32 = 0
 
     /// The folders whose cached listings no longer describe the device.
     ///
@@ -178,7 +174,7 @@ enum MTPEventFolderResolution {
                 folders.insert(parentPath)
                 continue
             }
-            if object.parentHandle == rootParentHandle {
+            if object.parentHandle == reportedRootParent {
                 if let root = storageRoots[object.storageID] {
                     folders.insert(root)
                 }

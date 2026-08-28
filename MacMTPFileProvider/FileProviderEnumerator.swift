@@ -76,7 +76,7 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
                 // through the working set instead.
                 observer.value.finishEnumerating(upTo: nil)
                 ProviderLog.enumeration.info(
-                    "Enumerated \(items.count) stable items for \(containerIdentifier.rawValue, privacy: .public) in \(Self.milliseconds(since: start)) ms"
+                    "Enumerated \(items.count) stable items for \(containerIdentifier.rawValue, privacy: .public) in \(DispatchTime.millisecondsSince(start)) ms"
                 )
                 // Asked for only once the pass has landed, so the withheld
                 // items are additions to a folder Finder has already drawn.
@@ -218,7 +218,7 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
             observer.didUpdate(batch.items.map(FileProviderItem.init(model:)))
         }
         ProviderLog.enumeration.info(
-            "Streamed \(batch.items.count) more items of \(folder.rawValue, privacy: .public), resuming at \(batch.nextOffset ?? -1, privacy: .public): \(Self.milliseconds(since: entry), privacy: .public) ms of work, \(idle ?? -1, privacy: .public) ms waiting for the system"
+            "Streamed \(batch.items.count) more items of \(folder.rawValue, privacy: .public), resuming at \(batch.nextOffset ?? -1, privacy: .public): \(DispatchTime.millisecondsSince(entry), privacy: .public) ms of work, \(idle ?? -1, privacy: .public) ms waiting for the system"
         )
     }
 
@@ -252,19 +252,8 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
             )
         }
         ProviderLog.enumeration.info(
-            "Re-read \(folder.rawValue, privacy: .public): \(changes.changed.count, privacy: .public) changed, \(changes.removed.count, privacy: .public) gone, \(Self.milliseconds(since: entry), privacy: .public) ms of work, \(idle ?? -1, privacy: .public) ms waiting for the system"
+            "Re-read \(folder.rawValue, privacy: .public): \(changes.changed.count, privacy: .public) changed, \(changes.removed.count, privacy: .public) gone, \(DispatchTime.millisecondsSince(entry), privacy: .public) ms of work, \(idle ?? -1, privacy: .public) ms waiting for the system"
         )
-    }
-
-    private static func milliseconds(
-        from start: DispatchTime,
-        to end: DispatchTime = .now()
-    ) -> UInt64 {
-        (end.uptimeNanoseconds &- start.uptimeNanoseconds) / 1_000_000
-    }
-
-    private static func milliseconds(since start: DispatchTime) -> UInt64 {
-        milliseconds(from: start)
     }
 
     func currentSyncAnchor(

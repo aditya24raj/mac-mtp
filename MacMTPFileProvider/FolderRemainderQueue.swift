@@ -136,9 +136,7 @@ final class FolderRemainderQueue: @unchecked Sendable {
     /// a fill every single time.
     func idleMilliseconds(before entry: DispatchTime) -> Int? {
         lock.withLock {
-            lastBatchCompletion.map {
-                Int((entry.uptimeNanoseconds &- $0.uptimeNanoseconds) / 1_000_000)
-            }
+            lastBatchCompletion.map { entry.milliseconds(since: $0) }
         }
     }
 
