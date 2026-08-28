@@ -122,20 +122,13 @@ final class FirstPaintTests: XCTestCase {
         let snapshotURL = directoryURL.appendingPathComponent("metadata.json", isDirectory: false)
 
         let root = MTPItem(
-            id: MTPItemID(storageID: storageID),
             storageID: storageID,
-            parentID: nil,
-            name: "Internal shared storage",
-            kind: .storage,
-            size: nil
+            name: "Internal shared storage"
         )
         let folderID = MTPItemID(storageID: storageID).appending("DCIM").appending("Camera")
         let stored = (0..<20_000).map { index in
             MTPItem(
                 id: folderID.appending(String(format: "IMG_%05d.jpg", index)),
-                storageID: storageID,
-                parentID: folderID,
-                name: String(format: "IMG_%05d.jpg", index),
                 kind: .file,
                 size: UInt64(index),
                 modificationDate: Date(timeIntervalSince1970: 1_735_689_600)
@@ -164,9 +157,6 @@ final class FirstPaintTests: XCTestCase {
     private func makeItem(named name: String) -> MTPItem {
         MTPItem(
             id: MTPItemID(storageID: storageID).appending(name),
-            storageID: storageID,
-            parentID: MTPItemID(storageID: storageID),
-            name: name,
             kind: .folder,
             size: nil
         )

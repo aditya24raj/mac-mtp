@@ -194,9 +194,6 @@ final class MTPThumbnailPolicyTests: XCTestCase {
     private func file(named name: String) -> MTPItem {
         MTPItem(
             id: MTPItemID(storageID: storageID, components: ["Download", name]),
-            storageID: storageID,
-            parentID: MTPItemID(storageID: storageID, components: ["Download"]),
-            name: name,
             kind: .file,
             size: 1024
         )
@@ -205,9 +202,6 @@ final class MTPThumbnailPolicyTests: XCTestCase {
     private func folder(named name: String) -> MTPItem {
         MTPItem(
             id: MTPItemID(storageID: storageID, components: [name]),
-            storageID: storageID,
-            parentID: MTPItemID(storageID: storageID),
-            name: name,
             kind: .folder,
             size: nil
         )
@@ -215,12 +209,8 @@ final class MTPThumbnailPolicyTests: XCTestCase {
 
     private func storage() -> MTPItem {
         MTPItem(
-            id: MTPItemID(storageID: storageID),
             storageID: storageID,
-            parentID: nil,
-            name: "Internal Storage",
-            kind: .storage,
-            size: nil
+            name: "Internal Storage"
         )
     }
 }

@@ -27,16 +27,13 @@ final class MTPMetadataCache: @unchecked Sendable {
             n = item.id.name == nil ? item.name : nil
         }
 
-        var item: MTPItem {
-            MTPItem(
-                id: i,
-                storageID: i.storageID,
-                parentID: i.parent,
-                name: i.name ?? n ?? "",
-                kind: k,
-                size: s,
-                modificationDate: m
-            )
+        var item: MTPItem? {
+            if i.kind == .storage {
+                guard k == .storage, let n else { return nil }
+                return MTPItem(storageID: i.storageID, name: n)
+            }
+            guard k != .storage else { return nil }
+            return MTPItem(id: i, kind: k, size: s, modificationDate: m)
         }
     }
 
@@ -89,7 +86,7 @@ final class MTPMetadataCache: @unchecked Sendable {
             storedItems = (try? JSONDecoder().decode(
                 [StoredItem].self,
                 from: Data(contentsOf: snapshotURL)
-            ))?.map(\.item) ?? []
+            ))?.compactMap(\.item) ?? []
             logger.info(
                 "Decoded \(storedItems.count, privacy: .public) snapshot items in \((DispatchTime.now().uptimeNanoseconds &- decodeStart.uptimeNanoseconds) / 1_000_000, privacy: .public) ms"
             )
@@ -192,14 +189,8 @@ final class MTPMetadataCache: @unchecked Sendable {
                 guard let item = itemsByID.removeValue(forKey: key) else { continue }
                 useOrderByID.removeValue(forKey: key)
                 let movedID = key == oldID ? newID : (key.reparented(from: oldID, to: newID) ?? key)
-                let movedParent = key == oldID ? newID.parent : item.parentID.flatMap {
-                    $0 == oldID ? newID : $0.reparented(from: oldID, to: newID)
-                }
                 itemsByID[movedID] = MTPItem(
                     id: movedID,
-                    storageID: movedID.storageID,
-                    parentID: movedParent,
-                    name: movedID.name ?? item.name,
                     kind: item.kind,
                     size: item.size,
                     modificationDate: item.modificationDate

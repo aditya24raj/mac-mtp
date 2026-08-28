@@ -51,58 +51,36 @@ struct FakeMTPBackend: MTPBackend, Sendable {
 
         let items = [
             MTPItem(
-                id: FixtureIDs.internalStorage,
                 storageID: Self.storageID,
-                parentID: nil,
-                name: "Internal Storage",
-                kind: .storage,
-                size: nil
+                name: "Internal Storage"
             ),
             MTPItem(
                 id: FixtureIDs.dcim,
-                storageID: Self.storageID,
-                parentID: FixtureIDs.internalStorage,
-                name: "DCIM",
                 kind: .folder,
                 size: nil
             ),
             MTPItem(
                 id: FixtureIDs.camera,
-                storageID: Self.storageID,
-                parentID: FixtureIDs.dcim,
-                name: "Camera",
                 kind: .folder,
                 size: nil
             ),
             MTPItem(
                 id: FixtureIDs.download,
-                storageID: Self.storageID,
-                parentID: FixtureIDs.internalStorage,
-                name: "Download",
                 kind: .folder,
                 size: nil
             ),
             MTPItem(
                 id: FixtureIDs.image1,
-                storageID: Self.storageID,
-                parentID: FixtureIDs.camera,
-                name: "IMG_0001.jpg",
                 kind: .file,
                 size: firstJPEG.map { UInt64($0.count) }
             ),
             MTPItem(
                 id: FixtureIDs.image2,
-                storageID: Self.storageID,
-                parentID: FixtureIDs.camera,
-                name: "IMG_0002.jpg",
                 kind: .file,
                 size: secondJPEG.map { UInt64($0.count) }
             ),
             MTPItem(
                 id: FixtureIDs.hello,
-                storageID: Self.storageID,
-                parentID: FixtureIDs.download,
-                name: "hello.txt",
                 kind: .file,
                 size: UInt64(helloData.count)
             ),
@@ -115,9 +93,6 @@ struct FakeMTPBackend: MTPBackend, Sendable {
             allItems.append(
                 MTPItem(
                     id: largeFolderID,
-                    storageID: Self.storageID,
-                    parentID: FixtureIDs.internalStorage,
-                    name: "Large",
                     kind: .folder,
                     size: nil
                 )
@@ -129,9 +104,6 @@ struct FakeMTPBackend: MTPBackend, Sendable {
                 allItems.append(
                     MTPItem(
                         id: id,
-                        storageID: Self.storageID,
-                        parentID: largeFolderID,
-                        name: name,
                         kind: .file,
                         size: UInt64(1_000 + index),
                         modificationDate: Date(timeIntervalSince1970: 1_700_000_000)
@@ -239,9 +211,6 @@ struct FakeMTPBackend: MTPBackend, Sendable {
         let id = try validatedDestination(named: name, in: parent)
         let folder = MTPItem(
             id: id,
-            storageID: parent.storageID,
-            parentID: parent,
-            name: name,
             kind: .folder,
             size: nil,
             modificationDate: Date()
@@ -261,9 +230,6 @@ struct FakeMTPBackend: MTPBackend, Sendable {
         try Self.reportSendingAllOf(data, to: progress)
         let file = MTPItem(
             id: id,
-            storageID: parent.storageID,
-            parentID: parent,
-            name: name,
             kind: .file,
             size: UInt64(data.count),
             modificationDate: Date()
@@ -468,9 +434,6 @@ private final class FakeMTPStore: @unchecked Sendable {
             }
             itemsByID[id] = MTPItem(
                 id: existing.id,
-                storageID: existing.storageID,
-                parentID: existing.parentID,
-                name: existing.name,
                 kind: existing.kind,
                 size: size,
                 modificationDate: Date()
@@ -502,9 +465,6 @@ private final class FakeMTPStore: @unchecked Sendable {
                 let movedID = key == oldID ? newID : (key.reparented(from: oldID, to: newID) ?? key)
                 itemsByID[movedID] = MTPItem(
                     id: movedID,
-                    storageID: movedID.storageID,
-                    parentID: movedID.parent,
-                    name: movedID.name ?? item.name,
                     kind: item.kind,
                     size: item.size,
                     modificationDate: item.modificationDate

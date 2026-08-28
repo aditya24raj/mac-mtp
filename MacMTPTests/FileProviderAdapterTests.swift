@@ -286,9 +286,6 @@ final class FileProviderAdapterTests: XCTestCase {
                 changed: [
                     MTPItem(
                         id: appeared,
-                        storageID: backend.container.storageID,
-                        parentID: backend.container.id,
-                        name: "new.txt",
                         kind: .file,
                         size: 1
                     )
@@ -502,18 +499,12 @@ private struct LargeFolderBackend: MTPBackend, Sendable {
         let containerID = MTPItemID(storageID: storageID).appending("Large")
         container = MTPItem(
             id: containerID,
-            storageID: storageID,
-            parentID: MTPItemID(storageID: storageID),
-            name: "Large",
             kind: .folder,
             size: nil
         )
         items = (0..<itemCount).map { index in
             MTPItem(
                 id: containerID.appending(String(format: "file-%04d.txt", index)),
-                storageID: storageID,
-                parentID: containerID,
-                name: String(format: "file-%04d.txt", index),
                 kind: .file,
                 size: UInt64(index)
             )

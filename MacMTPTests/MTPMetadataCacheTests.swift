@@ -76,17 +76,11 @@ final class MTPMetadataCacheTests: XCTestCase {
         let items = [
             MTPItem(
                 id: folderID,
-                storageID: storageID,
-                parentID: folderID.parent,
-                name: "100% Camera",
                 kind: .folder,
                 size: nil
             ),
             MTPItem(
                 id: folderID.appending("IMG_0001.jpg"),
-                storageID: storageID,
-                parentID: folderID,
-                name: "IMG_0001.jpg",
                 kind: .file,
                 size: 4096,
                 modificationDate: Date(timeIntervalSince1970: 1_735_689_600)
@@ -160,12 +154,8 @@ final class MTPMetadataCacheTests: XCTestCase {
         MTPMetadataCache(
             rootItems: [
                 MTPItem(
-                    id: MTPItemID(storageID: storageID),
                     storageID: storageID,
-                    parentID: nil,
-                    name: rootName,
-                    kind: .storage,
-                    size: nil
+                    name: rootName
                 )
             ],
             snapshotURL: snapshotURL,
@@ -186,9 +176,6 @@ final class MTPMetadataCacheTests: XCTestCase {
     private func makeFile(index: Int) -> MTPItem {
         MTPItem(
             id: fileID(index: index),
-            storageID: storageID,
-            parentID: MTPItemID(storageID: storageID),
-            name: String(format: "file-%04d.txt", index),
             kind: .file,
             size: UInt64(index)
         )

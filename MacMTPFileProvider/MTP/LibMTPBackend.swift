@@ -41,12 +41,8 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         cache = MTPMetadataCache(
             rootItems: device.storages.map {
                 MTPItem(
-                    id: MTPItemID(storageID: $0.id),
                     storageID: $0.id,
-                    parentID: nil,
-                    name: $0.name,
-                    kind: .storage,
-                    size: nil
+                    name: $0.name
                 )
             },
             snapshotURL: metadataSnapshotURL
@@ -698,9 +694,6 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
 
         let folder = MTPItem(
             id: id,
-            storageID: storageID,
-            parentID: parent,
-            name: name,
             kind: .folder,
             size: nil,
             modificationDate: Date()
@@ -805,9 +798,6 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
 
         let moved = MTPItem(
             id: destination,
-            storageID: destination.storageID,
-            parentID: parent,
-            name: name,
             kind: item.kind,
             size: item.size,
             modificationDate: item.modificationDate
@@ -862,9 +852,6 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
 
         let replaced = MTPItem(
             id: id,
-            storageID: id.storageID,
-            parentID: parent,
-            name: existing.name,
             kind: .file,
             size: uploaded.size,
             modificationDate: Date()
@@ -935,9 +922,6 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
 
         let uploaded = MTPItem(
             id: parent.appending(name),
-            storageID: storageID,
-            parentID: parent,
-            name: name,
             kind: .file,
             size: size,
             modificationDate: Date()
@@ -1507,9 +1491,6 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
             return BulkEntry(
                 item: MTPItem(
                     id: folderID.appending(name),
-                    storageID: folderID.storageID,
-                    parentID: folderID,
-                    name: name,
                     kind: isFolder ? .folder : .file,
                     size: isFolder ? nil : value.object_size
                     // No modification date. Asking for one is a fourth
@@ -1532,9 +1513,6 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
 
         return MTPItem(
             id: folderID.appending(name),
-            storageID: folderID.storageID,
-            parentID: folderID,
-            name: name,
             kind: isFolder ? .folder : .file,
             size: isFolder ? nil : file.filesize,
             modificationDate: file.modificationdate > 0
