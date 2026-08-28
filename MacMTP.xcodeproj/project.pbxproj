@@ -19,6 +19,8 @@
 		BA0000000000000000000009 /* TransferActivityMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000009 /* TransferActivityMonitor.swift */; };
 		BA0000000000000000000011 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000002 /* UniformTypeIdentifiers.framework */; };
 		BA0000000000000000000012 /* TransferWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000011 /* TransferWindow.swift */; };
+		BA0000000000000000000031 /* TransferWindowContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000031 /* TransferWindowContent.swift */; };
+		BA0000000000000000000032 /* TransferFormatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000032 /* TransferFormatting.swift */; };
 		BA0000000000000000000013 /* TransferWindowAutomation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* TransferWindowAutomation.swift */; };
 		BA0000000000000000000014 /* USBHotplugMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000013 /* USBHotplugMonitor.swift */; };
 		BA0000000000000000000015 /* TransferRowHold.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000014 /* TransferRowHold.swift */; };
@@ -34,6 +36,9 @@
 		BE0000000000000000000010 /* FileProvider.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000001 /* FileProvider.framework */; };
 		BE0000000000000000000011 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000002 /* UniformTypeIdentifiers.framework */; };
 		BE0000000000000000000014 /* LibMTPBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000015 /* LibMTPBackend.swift */; };
+		BE0000000000000000000070 /* MTPFolderCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000070 /* MTPFolderCache.swift */; };
+		BE0000000000000000000071 /* LibMTPBulkMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000071 /* LibMTPBulkMetadata.swift */; };
+		BE0000000000000000000072 /* LibMTPEventReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000072 /* LibMTPEventReader.swift */; };
 		BE0000000000000000000015 /* MTPMetadataCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000016 /* MTPMetadataCache.swift */; };
 		BE0000000000000000000020 /* FolderRemainderQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000020 /* FolderRemainderQueue.swift */; };
 		BE0000000000000000000021 /* TransferReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000021 /* TransferReporter.swift */; };
@@ -141,6 +146,8 @@
 		A10000000000000000000030 /* AppLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLog.swift; sourceTree = "<group>"; };
 		A10000000000000000000009 /* TransferActivityMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferActivityMonitor.swift; sourceTree = "<group>"; };
 		A10000000000000000000011 /* TransferWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferWindow.swift; sourceTree = "<group>"; };
+		A10000000000000000000031 /* TransferWindowContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferWindowContent.swift; sourceTree = "<group>"; };
+		A10000000000000000000032 /* TransferFormatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferFormatting.swift; sourceTree = "<group>"; };
 		A10000000000000000000012 /* TransferWindowAutomation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferWindowAutomation.swift; sourceTree = "<group>"; };
 		A10000000000000000000013 /* USBHotplugMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = USBHotplugMonitor.swift; sourceTree = "<group>"; };
 		A10000000000000000000014 /* TransferRowHold.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferRowHold.swift; sourceTree = "<group>"; };
@@ -160,6 +167,9 @@
 		E10000000000000000000013 /* MTPBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPBackend.swift; sourceTree = "<group>"; };
 		E10000000000000000000014 /* FakeMTPBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeMTPBackend.swift; sourceTree = "<group>"; };
 		E10000000000000000000015 /* LibMTPBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibMTPBackend.swift; sourceTree = "<group>"; };
+		E10000000000000000000070 /* MTPFolderCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPFolderCache.swift; sourceTree = "<group>"; };
+		E10000000000000000000071 /* LibMTPBulkMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibMTPBulkMetadata.swift; sourceTree = "<group>"; };
+		E10000000000000000000072 /* LibMTPEventReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibMTPEventReader.swift; sourceTree = "<group>"; };
 		E10000000000000000000016 /* MTPMetadataCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPMetadataCache.swift; sourceTree = "<group>"; };
 		E10000000000000000000020 /* FolderRemainderQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderRemainderQueue.swift; sourceTree = "<group>"; };
 		E10000000000000000000021 /* TransferReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferReporter.swift; sourceTree = "<group>"; };
@@ -271,6 +281,8 @@
 				A10000000000000000000013 /* USBHotplugMonitor.swift */,
 				A10000000000000000000009 /* TransferActivityMonitor.swift */,
 				A10000000000000000000011 /* TransferWindow.swift */,
+				A10000000000000000000031 /* TransferWindowContent.swift */,
+				A10000000000000000000032 /* TransferFormatting.swift */,
 				A10000000000000000000012 /* TransferWindowAutomation.swift */,
 				A10000000000000000000014 /* TransferRowHold.swift */,
 				A10000000000000000000007 /* Info.plist */,
@@ -305,6 +317,9 @@
 				E10000000000000000000030 /* MTPThumbnailPolicy.swift */,
 				E10000000000000000000013 /* MTPBackend.swift */,
 				E10000000000000000000015 /* LibMTPBackend.swift */,
+				E10000000000000000000070 /* MTPFolderCache.swift */,
+				E10000000000000000000071 /* LibMTPBulkMetadata.swift */,
+				E10000000000000000000072 /* LibMTPEventReader.swift */,
 				E10000000000000000000040 /* MTPUSBScheduler.swift */,
 				E10000000000000000000060 /* MTPTuning.swift */,
 				E10000000000000000000041 /* MTPDeviceSession.swift */,
@@ -524,6 +539,8 @@
 				BA0000000000000000000014 /* USBHotplugMonitor.swift in Sources */,
 				BA0000000000000000000009 /* TransferActivityMonitor.swift in Sources */,
 				BA0000000000000000000012 /* TransferWindow.swift in Sources */,
+				BA0000000000000000000031 /* TransferWindowContent.swift in Sources */,
+				BA0000000000000000000032 /* TransferFormatting.swift in Sources */,
 				BA0000000000000000000013 /* TransferWindowAutomation.swift in Sources */,
 				BA0000000000000000000015 /* TransferRowHold.swift in Sources */,
 			);
@@ -554,6 +571,9 @@
 				BE0000000000000000000050 /* MTPDeviceEvents.swift in Sources */,
 				BE0000000000000000000008 /* MTPBackend.swift in Sources */,
 				BE0000000000000000000014 /* LibMTPBackend.swift in Sources */,
+				BE0000000000000000000070 /* MTPFolderCache.swift in Sources */,
+				BE0000000000000000000071 /* LibMTPBulkMetadata.swift in Sources */,
+				BE0000000000000000000072 /* LibMTPEventReader.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
