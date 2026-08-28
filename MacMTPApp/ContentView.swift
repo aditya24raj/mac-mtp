@@ -70,13 +70,6 @@ struct ContentView: View {
                 }
 
                 HStack {
-                    if let lastScanDate = discoveryController.lastScanDate {
-                        Text(
-                            "Last scanned \(lastScanDate, style: .relative) · \(discoveryController.monitoringDescription)"
-                        )
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    }
                     Spacer()
                     if discoveryController.isScanning {
                         ProgressView()
@@ -106,7 +99,7 @@ struct ContentView: View {
                     .font(.headline)
 
                 let manufacturer = device.manufacturer.isEmpty ? "Unknown manufacturer" : device.manufacturer
-                Text("\(manufacturer) • USB \(hex(device.vendorID)):\(hex(device.productID))")
+                Text(manufacturer)
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -118,7 +111,7 @@ struct ContentView: View {
 
                 if !device.storages.isEmpty {
                     ForEach(device.storages, id: \.id) { storage in
-                        Text("\(storage.name) • \(bytes(storage.freeBytes)) free of \(bytes(storage.capacityBytes)) • ID \(storageID(storage.id))")
+                        Text("\(storage.name) • \(bytes(storage.freeBytes)) free of \(bytes(storage.capacityBytes))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -132,27 +125,14 @@ struct ContentView: View {
 
 
                 if device.availability == .ready {
-                    HStack {
-                        Label(
-                            domainController.isRegistered(device)
-                                ? "Available in Finder"
-                                : "Preparing Finder Location…",
-                            systemImage: domainController.isRegistered(device)
-                                ? "checkmark.circle.fill"
-                                : "arrow.triangle.2.circlepath"
-                        )
-                        .font(.caption)
-                        .foregroundStyle(domainController.isRegistered(device) ? .green : .secondary)
-
-                        if domainController.isRegistered(device) {
-                            let isResetting = domainController.isResetting(device)
-                            Button(isResetting ? "Resetting…" : "Reset Finder") {
-                                Task { await domainController.resetFinderDomain(for: device) }
-                            }
-                            .controlSize(.small)
-                            .disabled(isResetting)
-                            .help("Discard Finder's local replica and recreate this phone Location")
-                        }
+                    if domainController.isRegistered(device) {
+                        Text("Available in Finder")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                    } else {
+                        Label("Preparing Finder Location…", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -173,11 +153,4 @@ struct ContentView: View {
         ByteCountFormatter.string(fromByteCount: Int64(clamping: value), countStyle: .file)
     }
 
-    private func hex(_ value: UInt16) -> String {
-        String(format: "%04x", value)
-    }
-
-    private func storageID(_ value: UInt32) -> String {
-        String(format: "%08x", value)
-    }
 }
