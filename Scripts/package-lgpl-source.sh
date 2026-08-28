@@ -54,17 +54,24 @@ fetch() {
 }
 
 NAME="libmtp-$LIBMTP_VERSION-macmtp-src"
-ARCHIVE="$OUT/$NAME.tar.gz"
 
 rm -rf "$STAGE"
 mkdir -p "$STAGE/$NAME" "$OUT"
+# tar is invoked from inside $STAGE for reproducible member names, so keep the
+# destination absolute even when the caller supplied a relative output path.
+OUT="$(cd "$OUT" && pwd)"
+ARCHIVE="$OUT/$NAME.tar.gz"
 
 fetch "$LIBMTP_URL" "$LIBMTP_SHA256" "libmtp-$LIBMTP_VERSION.tar.gz"
+fetch "$LIBUSB_URL" "$LIBUSB_SHA256" "libusb-$LIBUSB_VERSION.tar.bz2"
 
-log "Unpacking libmtp $LIBMTP_VERSION"
+log "Unpacking sources"
 tar -xf "$CACHE/libmtp-$LIBMTP_VERSION.tar.gz" -C "$STAGE/$NAME"
+tar -xf "$CACHE/libusb-$LIBUSB_VERSION.tar.bz2" -C "$STAGE/$NAME"
 SRC="$STAGE/$NAME/libmtp-$LIBMTP_VERSION"
 [[ -d "$SRC" ]] || fail "libmtp tarball did not unpack to libmtp-$LIBMTP_VERSION"
+[[ -d "$STAGE/$NAME/libusb-$LIBUSB_VERSION" ]] ||
+    fail "libusb tarball did not unpack to libusb-$LIBUSB_VERSION"
 
 # Applied here rather than shipped only as loose patches, so that what a
 # recipient extracts is the tree we compiled, buildable with a plain
@@ -88,14 +95,102 @@ for symbol in "${LIBMTP_EXTRA_EXPORTS[@]}"; do
         fail "packaged source does not export $symbol; it does not match what we ship"
 done
 
-# The build recipe is part of the corresponding source: without it, a recipient
-# has the code but not the configure flags, deployment target, or install-name
-# rewriting that produced the dylib in the app.
-mkdir -p "$STAGE/$NAME/scripts"
-cp "$ROOT/Scripts/build-native-deps.sh" \
-   "$ROOT/Scripts/native-deps-config.sh" \
-   "$ROOT/Scripts/verify-native-deps.sh" \
-   "$STAGE/$NAME/scripts/"
+# Keep the archive's build recipe independent of the repository. In particular,
+# do not copy build-native-deps.sh: it expects Scripts/ and Vendor/ paths which
+# deliberately do not exist in this archive, and it would reapply patches to a
+# tree which is already patched above.
+cat >"$STAGE/$NAME/rebuild.sh" <<BUILD_VERSIONS
+#!/bin/bash
+set -euo pipefail
+
+LIBMTP_VERSION="$LIBMTP_VERSION"
+LIBUSB_VERSION="$LIBUSB_VERSION"
+DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET"
+LIBMTP_DYLIB="$LIBMTP_DYLIB"
+LIBUSB_DYLIB="$LIBUSB_DYLIB"
+ARCHS=(${ARCHS[*]})
+BUILD_VERSIONS
+cat >>"$STAGE/$NAME/rebuild.sh" <<'BUILD_SCRIPT'
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORK="${BUILD_DIR:-$ROOT/.build}"
+OUT="${1:-$ROOT/rebuilt}"
+
+log() { printf '\n==> %s\n' "$*"; }
+fail() { printf '\nerror: %s\n' "$*" >&2; exit 1; }
+
+[[ "$(uname -s)" == "Darwin" ]] || fail "this recipe builds the shipped macOS dylibs and must run on macOS"
+[[ -d "$ROOT/libmtp-$LIBMTP_VERSION" ]] || fail "libmtp source is missing from the archive"
+[[ -d "$ROOT/libusb-$LIBUSB_VERSION" ]] || fail "libusb source is missing from the archive"
+grep -qx ptp_mtp_getobjectproplist_generic "$ROOT/libmtp-$LIBMTP_VERSION/src/libmtp.sym" ||
+    fail "the packaged libmtp source does not contain the Mac MTP export"
+
+export MACOSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET"
+[[ "$WORK" != "/" && "$WORK" != "$ROOT" ]] || fail "BUILD_DIR must be a dedicated build directory"
+rm -rf "$WORK"
+mkdir -p "$WORK/src" "$WORK/stage" "$OUT/lib" "$OUT/include/libusb-1.0"
+
+for arch in "${ARCHS[@]}"; do
+    stage="$WORK/stage/$arch"
+    flags="-arch $arch -mmacosx-version-min=$DEPLOYMENT_TARGET"
+    usb_src="$WORK/src/libusb-$arch"
+    mtp_src="$WORK/src/libmtp-$arch"
+    mkdir -p "$stage"
+    cp -R "$ROOT/libusb-$LIBUSB_VERSION" "$usb_src"
+    cp -R "$ROOT/libmtp-$LIBMTP_VERSION" "$mtp_src"
+
+    log "Building libusb $LIBUSB_VERSION for $arch"
+    (
+        cd "$usb_src"
+        ./configure --host="$arch-apple-darwin" --prefix="$stage" \
+            --disable-static --enable-shared \
+            --disable-examples-build --disable-tests-build \
+            CFLAGS="$flags" LDFLAGS="$flags"
+        make -j"$(sysctl -n hw.ncpu)"
+        make install
+    )
+
+    log "Building patched libmtp $LIBMTP_VERSION for $arch"
+    (
+        cd "$mtp_src"
+        ./configure --host="$arch-apple-darwin" --prefix="$stage" \
+            --disable-static --enable-shared --disable-mtpz \
+            --with-udev=no --disable-doxygen \
+            LIBUSB_CFLAGS="-I$stage/include/libusb-1.0" \
+            LIBUSB_LIBS="-L$stage/lib -lusb-1.0" \
+            CFLAGS="$flags" LDFLAGS="$flags"
+        make -j"$(sysctl -n hw.ncpu)"
+        make install
+    )
+done
+
+log "Assembling universal dylibs in $OUT"
+for dylib in "$LIBUSB_DYLIB" "$LIBMTP_DYLIB"; do
+    inputs=()
+    for arch in "${ARCHS[@]}"; do inputs+=("$WORK/stage/$arch/lib/$dylib"); done
+    lipo -create "${inputs[@]}" -output "$OUT/lib/$dylib"
+done
+
+install_name_tool -id "@rpath/$LIBUSB_DYLIB" "$OUT/lib/$LIBUSB_DYLIB"
+install_name_tool -id "@rpath/$LIBMTP_DYLIB" "$OUT/lib/$LIBMTP_DYLIB"
+for arch in "${ARCHS[@]}"; do
+    install_name_tool -change "$WORK/stage/$arch/lib/$LIBUSB_DYLIB" \
+        "@rpath/$LIBUSB_DYLIB" "$OUT/lib/$LIBMTP_DYLIB" 2>/dev/null || true
+done
+install_name_tool -add_rpath "@loader_path" "$OUT/lib/$LIBMTP_DYLIB"
+
+for dylib in "$LIBUSB_DYLIB" "$LIBMTP_DYLIB"; do
+    codesign --force --sign - --timestamp=none "$OUT/lib/$dylib" 2>/dev/null
+done
+ln -sf "$LIBMTP_DYLIB" "$OUT/lib/libmtp.dylib"
+ln -sf "$LIBUSB_DYLIB" "$OUT/lib/libusb-1.0.dylib"
+cp "$WORK/stage/${ARCHS[0]}/include/libmtp.h" "$OUT/include/libmtp.h"
+cp "$WORK/stage/${ARCHS[0]}/include/libusb-1.0/libusb.h" "$OUT/include/libusb-1.0/libusb.h"
+
+log "Done"
+printf 'Rebuilt libraries and headers are in %s\n' "$OUT"
+BUILD_SCRIPT
+chmod +x "$STAGE/$NAME/rebuild.sh"
 
 cat >"$STAGE/$NAME/README.txt" <<README
 Mac MTP -- source for the libmtp it ships
@@ -108,10 +203,12 @@ inside the app, provided to satisfy section 6 of the LGPL.
 
   libmtp-$LIBMTP_VERSION/
       the upstream release with our patches applied
+  libusb-$LIBUSB_VERSION/
+      the unmodified upstream source used to build libmtp
   patches/
       those patches on their own
-  scripts/
-      the recipe that builds the dylib Mac MTP ships
+  rebuild.sh
+      a self-contained recipe for rebuilding the universal dylibs
 
 Upstream release
 ----------------
@@ -134,22 +231,17 @@ much on a large folder.
 Building
 --------
 
-  cd libmtp-$LIBMTP_VERSION
-  ./configure --disable-static --enable-shared --disable-mtpz --with-udev=no
-  make
+  ./rebuild.sh
 
-scripts/build-native-deps.sh is what Mac MTP actually runs: it builds both
-architectures against macOS $DEPLOYMENT_TARGET, lipos them together, and
-rewrites the install names to @rpath. It is included so you can see exactly how
-the shipped dylib was produced. Running it expects the Mac MTP source tree
-around it -- it re-downloads the upstream tarball and looks for the patches at
-$LIBMTP_PATCH_DIR -- so to build from this archive alone, use the configure
-line above on the already-patched tree in libmtp-$LIBMTP_VERSION/.
+This builds libusb and the already-patched libmtp source for ${ARCHS[*]} against
+macOS $DEPLOYMENT_TARGET, combines the architecture slices, rewrites their
+install names to @rpath, and writes the result to rebuilt/. It needs the macOS
+command-line developer tools, but no Mac MTP checkout or network access.
 
 Replacing the library in the app
 --------------------------------
 
-libmtp ships as a shared library, at
+libmtp ships as a shared library at
 Mac MTP.app/Contents/Frameworks/$LIBMTP_DYLIB, so a build of your own can be
 dropped in its place. Give it the install name
 @rpath/$LIBMTP_DYLIB. A release build of the app is code-signed, so after
@@ -159,14 +251,15 @@ load it.
 libusb
 ------
 
-Mac MTP also includes libusb $LIBUSB_VERSION, LGPL-2.1-or-later and
-unmodified. Its source is the upstream release, unchanged:
+Mac MTP also includes libusb $LIBUSB_VERSION, LGPL-2.1-or-later and unmodified.
+Its complete upstream source is included in libusb-$LIBUSB_VERSION/:
 
   $LIBUSB_URL
   sha256  $LIBUSB_SHA256
 README
 
 cp "$ROOT/Vendor/licenses/libmtp-COPYING" "$STAGE/$NAME/COPYING"
+cp "$ROOT/Vendor/licenses/libusb-COPYING" "$STAGE/$NAME/COPYING.libusb"
 
 log "Writing $NAME.tar.gz"
 rm -f "$ARCHIVE"

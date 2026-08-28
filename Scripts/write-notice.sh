@@ -58,17 +58,14 @@ Getting the source
 
 Because the libmtp we ship is modified, its complete corresponding source
 travels with the app rather than being left to upstream: the pinned upstream
-release with our patches applied, the patches on their own, and the scripts
-that build the library from them. Look for
+release with our patches applied, the patches on their own, and one
+self-contained rebuild script. The archive also includes the unmodified libusb
+source used by that rebuild. Look for
 
   libmtp-$LIBMTP_VERSION-macmtp-src.tar.gz
 
 alongside this app. Scripts/package-lgpl-source.sh in the Mac MTP repository
 is what produces that archive, and $LIBMTP_PATCH_DIR holds the patches.
-
-libusb is unmodified, so its source is the upstream release, unchanged:
-
-  $LIBUSB_URL
 NOTICE_TEXT
 
 printf 'Wrote %s\n' "${NOTICE#"$ROOT"/}"
