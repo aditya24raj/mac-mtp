@@ -56,10 +56,11 @@ struct MacMTPApp: App {
             }
         }
 
-        // The LGPL obliges us to ship libmtp's and libusb's notices, and a
-        // window is where a user can actually find them. It is a separate
-        // scene rather than a sheet so it can be opened without the main
-        // window, and read beside it.
+        // The LGPL obliges us to ship libmtp's and libusb's notices, and our
+        // own license agreement has to stay readable long after the page it
+        // was accepted on. A window is where a user can actually find either.
+        // It is a separate scene rather than a sheet so it can be opened
+        // without the main window, and read beside it.
         Window("Acknowledgements", id: Self.acknowledgementsWindowIdentifier) {
             AcknowledgementsView()
         }
