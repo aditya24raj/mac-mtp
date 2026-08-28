@@ -150,7 +150,7 @@ final class USBHotplugMonitor {
             }
             finished.signal()
         }
-        thread.name = "dev.macmtp.usb-hotplug"
+        thread.name = "dev.mac-mtp.usb-hotplug"
         thread.start()
 
         self.context = context

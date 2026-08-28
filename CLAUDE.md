@@ -39,6 +39,7 @@ Finder → File Provider extension → MTPBackend → LibMTPBackend → MTPDevic
 |---|---|
 | `MacMTPApp/MTPDeviceDiscoveryController.swift` | USB hotplug, and the three cases that still need a clock. |
 | `MacMTPApp/DomainController.swift` | Reconciles connected phones against Finder's domains. |
+| `MacMTPApp/DiagnosticsCommand.swift` | The Terminal command a bug reporter is handed, and why the app cannot collect the logs itself. |
 | `MacMTPApp/TransferWindow.swift` | The Transfers panel: when it appears, and how tall it is. Finder's own copy sheet shows no progress, which is why it exists. |
 | `MacMTPApp/TransferWindowContent.swift` | What is drawn in that panel. Meets the file above at `contentHeight`. |
 

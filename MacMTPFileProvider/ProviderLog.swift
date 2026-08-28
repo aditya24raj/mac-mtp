@@ -1,8 +1,14 @@
 import Dispatch
 import OSLog
 
+/// The extension's loggers, named in one place.
+///
+/// Deliberately a different subsystem from the app's `AppLog`, for the reasons
+/// given there. Same `dev.mac-mtp.` prefix, so one predicate can ask for both
+/// sides of a session; the last component says which process the line came
+/// from.
 enum ProviderLog {
-    static let subsystem = "dev.macmtp.prototype"
+    static let subsystem = "dev.mac-mtp.provider"
 
     static let lifecycle = Logger(subsystem: subsystem, category: "extension")
     static let enumeration = Logger(subsystem: subsystem, category: "enumeration")

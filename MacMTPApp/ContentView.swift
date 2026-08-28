@@ -5,6 +5,10 @@ struct ContentView: View {
     @ObservedObject var discoveryController: MTPDeviceDiscoveryController
     @ObservedObject var transferWindow: TransferWindowController
 
+    /// Cleared on a timer after a copy, so the button can confirm it did
+    /// something. The clipboard gives no feedback of its own.
+    @State private var didCopyDiagnosticsCommand = false
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -12,6 +16,7 @@ struct ContentView: View {
                 realDeviceSection
                 transferProgressSection
                 finderSection
+                diagnosticsSection
             }
             .padding(22)
         }
@@ -180,6 +185,57 @@ struct ContentView: View {
                 .font(.callout)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 4)
+        }
+    }
+
+    private var diagnosticsSection: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Both processes log to the system log. Nothing is written to disk, so a log line lives only on this Mac and only for as long as the system's log store keeps it — reproduce the problem first, then collect.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text("Unplug and reconnect the phone, do the thing that went wrong, then paste this into Terminal. It writes the last \(DiagnosticsCommand.window) to \(DiagnosticsCommand.outputPath).")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text(DiagnosticsCommand.shellCommand)
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+
+                HStack {
+                    Button(didCopyDiagnosticsCommand ? "Copied" : "Copy Terminal Command") {
+                        copyDiagnosticsCommand()
+                    }
+                    .disabled(didCopyDiagnosticsCommand)
+
+                    Spacer()
+
+                    Text("The file lists file and folder names from the phone.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            Label("Diagnostics", systemImage: "stethoscope")
+        }
+    }
+
+    private func copyDiagnosticsCommand() {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(DiagnosticsCommand.shellCommand, forType: .string)
+
+        didCopyDiagnosticsCommand = true
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            didCopyDiagnosticsCommand = false
         }
     }
 

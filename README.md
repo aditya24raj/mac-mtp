@@ -216,14 +216,29 @@ Use the app instead of deleting anything under `~/Library/CloudStorage`:
 
 ## Logs and diagnostics
 
-Domain registration and removal use the `FileProviderDomain` log category.
-Extension initialization, enumeration, lookup, transfer, thumbnails, and device
-events use subsystem `dev.macmtp.prototype`.
+Two processes, two subsystems. The app — USB hotplug, discovery, domain
+registration and removal, transfers — logs under `dev.mac-mtp.app`. The
+extension — initialization, enumeration, lookup, transfer, thumbnails, and
+device events — logs under `dev.mac-mtp.provider`. They are separate so that
+streaming one does not pull in the other; the prefix is shared so that one
+predicate can ask for both.
 
 ```sh
 /usr/bin/log stream --style compact --level debug \
-  --predicate 'subsystem == "dev.macmtp.prototype" OR category == "FileProviderDomain"'
+  --predicate 'subsystem BEGINSWITH "dev.mac-mtp."'
 ```
+
+Nothing is written to disk. A log line exists only in the system log store on
+the machine that produced it, which is a size-capped ring shared with every
+other process on the Mac — so collect after reproducing, not later.
+
+The app's **Diagnostics** section copies a `log show` form of that same
+predicate to the clipboard, redirected to a file on the Desktop that a bug
+report can attach. There is no in-app export: under the App Sandbox
+`OSLogStore.local()` is privilege-gated, and a `log show` the app spawns
+inherits the sandbox and is denied the log store. The user's own Terminal has
+neither restriction, so the app hands over the predicate instead of reading the
+logs itself. The exported file lists file and folder names from the phone.
 
 For a signed local build, these are also useful:
 
