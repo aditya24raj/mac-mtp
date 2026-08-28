@@ -75,6 +75,7 @@
 		BT0000000000000000000042 /* FirstPaintTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000042 /* FirstPaintTests.swift */; };
 		BT0000000000000000000004 /* MTPBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000013 /* MTPBackend.swift */; };
 		BT0000000000000000000005 /* FakeMTPBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000014 /* FakeMTPBackend.swift */; };
+		BT0000000000000000000033 /* MTPBackend+Testing.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000009 /* MTPBackend+Testing.swift */; };
 		BT0000000000000000000006 /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000003 /* CoreGraphics.framework */; };
 		BT0000000000000000000007 /* ImageIO.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000004 /* ImageIO.framework */; };
 		BT0000000000000000000008 /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000005 /* XCTest.framework */; };
@@ -170,6 +171,7 @@
 		E10000000000000000000013 /* MTPBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPBackend.swift; sourceTree = "<group>"; };
 		E10000000000000000000014 /* FakeMTPBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeMTPBackend.swift; sourceTree = "<group>"; };
 		E10000000000000000000015 /* LibMTPBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibMTPBackend.swift; sourceTree = "<group>"; };
+		T10000000000000000000009 /* MTPBackend+Testing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MTPBackend+Testing.swift"; sourceTree = "<group>"; };
 		V10000000000000000000003 /* licenses */ = {isa = PBXFileReference; lastKnownFileType = folder; name = licenses; path = Vendor/licenses; sourceTree = SOURCE_ROOT; };
 		V10000000000000000000001 /* libmtp.9.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libmtp.9.dylib; path = Vendor/lib/libmtp.9.dylib; sourceTree = SOURCE_ROOT; };
 		V10000000000000000000002 /* libusb-1.0.0.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = "libusb-1.0.0.dylib"; path = "Vendor/lib/libusb-1.0.0.dylib"; sourceTree = SOURCE_ROOT; };
@@ -316,6 +318,7 @@
 			isa = PBXGroup;
 			children = (
 				E10000000000000000000014 /* FakeMTPBackend.swift */,
+				T10000000000000000000009 /* MTPBackend+Testing.swift */,
 				T10000000000000000000001 /* FakeMTPBackendTests.swift */,
 				T10000000000000000000002 /* FileProviderAdapterTests.swift */,
 				E10000000000000000000042 /* FirstPaintTests.swift */,
@@ -590,6 +593,7 @@
 				BT0000000000000000000042 /* FirstPaintTests.swift in Sources */,
 				BT0000000000000000000004 /* MTPBackend.swift in Sources */,
 				BT0000000000000000000005 /* FakeMTPBackend.swift in Sources */,
+				BT0000000000000000000033 /* MTPBackend+Testing.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

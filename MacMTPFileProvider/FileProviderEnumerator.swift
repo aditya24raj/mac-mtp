@@ -343,7 +343,7 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator, @uncheck
         }
 
         if containerIdentifier == .workingSet {
-            return ChunkResult(items: try await backend.workingSetItems())
+            return ChunkResult(items: try await backend.rootItems())
         }
 
         // File Provider may keep an enumerator on a document as a change

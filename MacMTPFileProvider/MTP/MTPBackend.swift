@@ -6,7 +6,6 @@ protocol MTPBackend: Sendable {
     /// local metadata snapshot rather than touching USB on the calling thread.
     func cachedItem(for id: MTPItemID) -> MTPItem?
     func rootItems() async throws -> [MTPItem]
-    func workingSetItems() async throws -> [MTPItem]
     func childrenPage(
         of itemID: MTPItemID,
         offset: Int,
@@ -112,10 +111,6 @@ extension MTPBackend {
         throw MTPBackendError.writeUnsupported("deleting items")
     }
 
-    func deleteItem(_ id: MTPItemID) async throws {
-        try await deleteItem(id, recursive: true)
-    }
-
     func moveItem(
         _ id: MTPItemID,
         toParent parent: MTPItemID,
@@ -133,26 +128,6 @@ extension MTPBackend {
     }
 
     func thumbnail(for id: MTPItemID) async throws -> Data? { nil }
-
-    func fetchContents(of id: MTPItemID, to destination: URL) async throws {
-        try await fetchContents(of: id, to: destination, progress: nil)
-    }
-
-    /// Every child of a container, however many pages that takes.
-    ///
-    /// Nothing in the extension calls this — File Provider always pages, which
-    /// is why paging is the requirement — but it is the natural way to ask in a
-    /// test, and deriving it here keeps backends from each implementing both.
-    func children(of itemID: MTPItemID) async throws -> [MTPItem] {
-        var items: [MTPItem] = []
-        var offset = 0
-        while true {
-            let page = try await childrenPage(of: itemID, offset: offset, limit: 1_000)
-            items += page.items
-            guard let nextOffset = page.nextOffset else { return items }
-            offset = nextOffset
-        }
-    }
 }
 
 struct MTPItemPage: Equatable, Sendable {
@@ -275,7 +250,6 @@ struct UnavailableMTPBackend: MTPBackend, Sendable {
 
     func cachedItem(for id: MTPItemID) -> MTPItem? { nil }
     func rootItems() async throws -> [MTPItem] { throw error }
-    func workingSetItems() async throws -> [MTPItem] { throw error }
     func childrenPage(
         of itemID: MTPItemID,
         offset: Int,
@@ -326,7 +300,6 @@ struct UnavailableMTPBackend: MTPBackend, Sendable {
 struct EmptyMTPBackend: MTPBackend, Sendable {
     func cachedItem(for id: MTPItemID) -> MTPItem? { nil }
     func rootItems() async throws -> [MTPItem] { [] }
-    func workingSetItems() async throws -> [MTPItem] { [] }
     func childrenPage(
         of itemID: MTPItemID,
         offset: Int,

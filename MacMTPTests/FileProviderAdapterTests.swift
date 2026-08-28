@@ -516,7 +516,6 @@ private struct LargeFolderBackend: MTPBackend, Sendable {
     }
 
     func rootItems() async throws -> [MTPItem] { [] }
-    func workingSetItems() async throws -> [MTPItem] { [container] + items }
 
     // Counted, because a spurious read is exactly what this design has to
     // avoid on a real device.

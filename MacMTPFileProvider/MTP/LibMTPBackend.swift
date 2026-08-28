@@ -390,14 +390,6 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         cache.rootItems()
     }
 
-    func workingSetItems() async throws -> [MTPItem] {
-        // Publishing every browsed phone object here makes fileproviderd ingest
-        // tens of thousands of records before it services an interactive Finder
-        // folder request. The provider does not yet track materialized items, so
-        // keep this bounded to the stable storage roots for the read-only phase.
-        cache.rootItems()
-    }
-
     func childrenPage(
         of itemID: MTPItemID,
         offset: Int,
