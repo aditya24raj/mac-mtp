@@ -31,6 +31,11 @@ check() {
     if [[ "$1" == "ok" ]]; then printf '  ok   %s\n' "$2"; else printf '  FAIL %s\n' "$2"; failed=1; fi
 }
 
+# For things that are wrong to ship but fine to have in a working tree, so that
+# a developer who is not cutting a release is not blocked by them.
+warned=0
+warn() { printf '  WARN %s\n' "$1"; warned=1; }
+
 printf '==> Verifying %s\n' "${VENDOR#"$ROOT"/}"
 
 for dylib in "$LIBUSB_DYLIB" "$LIBMTP_DYLIB"; do
@@ -103,6 +108,29 @@ for header in "include/libmtp.h" "include/libusb-1.0/libusb.h"; do
     fi
 done
 
+# The patches are the source we are obliged to distribute for our modified
+# libmtp. They cannot be applied here -- that needs the tarball, and this runs
+# without network -- but their absence, or a symbol claimed in the config that
+# no patch actually adds, is visible from what is checked in.
+patch_dir="$ROOT/$LIBMTP_PATCH_DIR"
+patches=()
+if [[ -d "$patch_dir" ]]; then
+    while IFS= read -r found; do patches+=("$found"); done < <(find "$patch_dir" -maxdepth 1 -name '*.patch' | sort)
+fi
+
+if [[ "${#patches[@]}" -gt 0 ]]; then
+    check ok "$LIBMTP_PATCH_DIR holds ${#patches[@]} patch(es)"
+    for symbol in "${LIBMTP_EXTRA_EXPORTS[@]}"; do
+        if grep -qhx -- "+$symbol" "${patches[@]}"; then
+            check ok "a patch adds $symbol to the export list"
+        else
+            check fail "$symbol is in LIBMTP_EXTRA_EXPORTS but no patch in $LIBMTP_PATCH_DIR adds it"
+        fi
+    done
+else
+    check fail "$LIBMTP_PATCH_DIR holds no patches, but LIBMTP_EXTRA_EXPORTS claims libmtp is modified"
+fi
+
 # Our LGPL disclosure. The NOTICE is generated from LIBMTP_EXTRA_EXPORTS, so if
 # that list grew and the build was never re-run, the shipped notice understates
 # what we changed.
@@ -113,16 +141,26 @@ if [[ -f "$notice" ]]; then
         if grep -qF "$symbol" "$notice"; then
             check ok "NOTICE.txt discloses $symbol"
         else
-            check fail "NOTICE.txt does not mention $symbol; re-run build-native-deps.sh"
+            check fail "NOTICE.txt does not mention $symbol; re-run write-notice.sh"
         fi
     done
     for version in "$LIBMTP_VERSION" "$LIBUSB_VERSION"; do
         if grep -qF "$version" "$notice"; then
             check ok "NOTICE.txt names version $version"
         else
-            check fail "NOTICE.txt does not name version $version; re-run build-native-deps.sh"
+            check fail "NOTICE.txt does not name version $version; re-run write-notice.sh"
         fi
     done
+
+    # Shipping a modified LGPL library obliges us to hand over its source. The
+    # notice tells the reader to look for the archive next to the app, so the
+    # name it gives has to be the name package-lgpl-source.sh actually writes.
+    archive="libmtp-$LIBMTP_VERSION-macmtp-src.tar.gz"
+    if grep -qF "$archive" "$notice"; then
+        check ok "NOTICE.txt names $archive"
+    else
+        check fail "NOTICE.txt does not name $archive; re-run write-notice.sh"
+    fi
 else
     check fail "NOTICE.txt is missing from Vendor/licenses"
 fi
@@ -135,8 +173,16 @@ for license in "libmtp-COPYING" "libusb-COPYING"; do
     fi
 done
 
+# The notice promises the source archive sits next to the app, and nothing in
+# this repository puts it there yet -- there is no packaging step, and the
+# archive is not a build input. Whoever adds one has to make that promise true;
+# until then this says so out loud rather than letting a notice ship that
+# points at a file nobody ever copied.
+warn "nothing distributes libmtp-$LIBMTP_VERSION-macmtp-src.tar.gz yet; a packaging step must run Scripts/package-lgpl-source.sh and place its output beside the app"
+
 if [[ "$failed" -eq 0 ]]; then
     printf '\nVendor/ matches what Scripts/native-deps-config.sh describes.\n'
+    [[ "$warned" -eq 0 ]] || printf 'One or more warnings above must be resolved before a public release.\n'
 else
     printf '\nerror: Vendor/ does not match Scripts/native-deps-config.sh.\n' >&2
     printf 'Re-run ./Scripts/build-native-deps.sh and commit the result.\n' >&2

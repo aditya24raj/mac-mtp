@@ -1,0 +1,20 @@
+Export ptp_mtp_getobjectproplist_generic from the shared library
+
+libmtp's src/libmtp.sym is an explicit export list restricted to the public
+LIBMTP_* API, so the shared library hides the lower-level PTP entry points that
+a static archive would expose by accident. Mac MTP's Native/CLibMTP/shim.h
+calls ptp_mtp_getobjectproplist_generic to fetch every property of a folder's
+children in one transaction; without it the File Provider extension fails to
+link, and the fallback of asking per object costs roughly thirty times as much
+on a large folder.
+
+This adds the one symbol and changes no library code. Applied by
+Scripts/build-native-deps.sh against the pinned libmtp 1.1.23 release tarball.
+
+--- a/src/libmtp.sym
++++ b/src/libmtp.sym
+@@ -118,3 +118,4 @@
+ LIBMTP_Check_Capability
+ LIBMTP_Custom_Operation
+ LIBMTP_FreeMemory
++ptp_mtp_getobjectproplist_generic

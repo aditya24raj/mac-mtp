@@ -25,7 +25,20 @@ LIBMTP_SHA256="74a2b6e8cb4a0304e95b995496ea3ac644c29371649b892b856e22f12a0bdeed"
 # libmtp build step, and Native/CLibMTP/shim.h for the caller. These are the
 # modification the LGPL notice has to disclose, so verify checks that the
 # shipped NOTICE.txt still names every one of them.
+#
+# This list is the expectation, not the mechanism: the change itself lives in
+# LIBMTP_PATCH_DIR, and the build asserts afterwards that every symbol named
+# here really did end up in the export list. Adding one to this array without
+# writing the patch fails the build rather than silently shipping less than the
+# notice claims.
 LIBMTP_EXTRA_EXPORTS=(ptp_mtp_getobjectproplist_generic)
+
+# Our modifications to libmtp, as patches applied in sorted order to the
+# unpacked upstream tree. The LGPL obliges us to distribute these along with
+# the binaries we build from them, so they are checked in as source rather
+# than expressed as edits inside the build script -- see
+# Scripts/package-lgpl-source.sh, which ships them.
+LIBMTP_PATCH_DIR="Vendor/patches"
 
 DEPLOYMENT_TARGET="14.0"
 ARCHS=(arm64 x86_64)
