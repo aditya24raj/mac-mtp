@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 struct MacMTPApp: App {
     static let mainWindowIdentifier = "mac-mtp-main"
+    static let diagnosticsWindowIdentifier = "mac-mtp-diagnostics"
     static let acknowledgementsWindowIdentifier = "mac-mtp-acknowledgements"
 
     @StateObject private var domainController = DeviceDomainController()
@@ -52,9 +53,15 @@ struct MacMTPApp: App {
             // closed — which is the normal state for this app once a phone is
             // mounted and Finder has taken over.
             CommandGroup(after: .appInfo) {
+                CollectDiagnosticsCommand()
                 AcknowledgementsCommand()
             }
         }
+
+        Window("Diagnostics", id: Self.diagnosticsWindowIdentifier) {
+            DiagnosticsView()
+        }
+        .windowResizability(.contentSize)
 
         // The LGPL obliges us to ship libmtp's and libusb's notices, and our
         // own license agreement has to stay readable long after the page it
@@ -65,6 +72,17 @@ struct MacMTPApp: App {
             AcknowledgementsView()
         }
         .windowResizability(.contentMinSize)
+    }
+}
+
+/// A command is a view so it can read `openWindow` from the environment.
+private struct CollectDiagnosticsCommand: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Collect Diagnostics…") {
+            openWindow(id: MacMTPApp.diagnosticsWindowIdentifier)
+        }
     }
 }
 

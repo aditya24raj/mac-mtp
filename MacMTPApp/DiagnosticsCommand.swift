@@ -31,6 +31,10 @@ enum DiagnosticsCommand {
     /// took a few tries.
     static let window = "2h"
 
+    /// Where a report goes. Same address as the EULA's contact clause, so a
+    /// reporter who reads either one lands in the same inbox.
+    static let supportEmail = "adityaraj.macmtp@gmail.com"
+
     static var shellCommand: String {
         """
         /usr/bin/log show --style compact --info --last \(window) \

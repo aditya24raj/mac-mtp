@@ -232,10 +232,11 @@ Nothing is written to disk. A log line exists only in the system log store on
 the machine that produced it, which is a size-capped ring shared with every
 other process on the Mac — so collect after reproducing, not later.
 
-The app's **Diagnostics** section copies a `log show` form of that same
-predicate to the clipboard, redirected to a file on the Desktop that a bug
-report can attach. There is no in-app export: under the App Sandbox
-`OSLogStore.local()` is privilege-gated, and a `log show` the app spawns
+Choose **Collect Diagnostics…** from the app menu, or **Report a Problem** in
+the main window, to open the Diagnostics window. Its copy button puts a `log
+show` form of that same predicate on the clipboard, redirected to a file on the
+Desktop that a bug report can attach. There is no in-app export: under the App
+Sandbox `OSLogStore.local()` is privilege-gated, and a `log show` the app spawns
 inherits the sandbox and is denied the log store. The user's own Terminal has
 neither restriction, so the app hands over the predicate instead of reading the
 logs itself. The exported file lists file and folder names from the phone.
