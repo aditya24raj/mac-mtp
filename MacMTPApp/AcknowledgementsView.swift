@@ -105,7 +105,7 @@ struct AcknowledgementsView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Acknowledgements")
                 .font(.title2.bold())
-            Text("The terms Mac MTP is licensed under, and the notices for the two open-source libraries it talks to your phone through. Those libraries ship inside the app, and you are free to replace them.")
+            Text("The terms Mac MTP is licensed under, and the notices for the two open-source libraries it uses to communicate with your MTP device. Those libraries ship inside the app, and you are free to replace them.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 

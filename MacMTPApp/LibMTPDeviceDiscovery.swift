@@ -189,7 +189,7 @@ actor LibMTPDeviceDiscovery: MTPDeviceDiscovering {
     ) -> MTPDeviceDescriptor {
         let raw = rawDevice.pointee
         let fallbackManufacturer = copyString(raw.device_entry.vendor) ?? ""
-        let fallbackModel = copyString(raw.device_entry.product) ?? "Android device"
+        let fallbackModel = copyString(raw.device_entry.product) ?? "MTP device"
 
         guard let device = LIBMTP_Open_Raw_Device_Uncached(rawDevice) else {
             let stableID = MTPDeviceDescriptor.makeStableID(
@@ -209,7 +209,7 @@ actor LibMTPDeviceDiscovery: MTPDeviceDiscovering {
                 deviceNumber: raw.devnum,
                 storages: [],
                 availability: .unavailable,
-                statusDetail: "Detected over USB but could not open an MTP session. Unlock the phone, select File Transfer, and close other MTP applications."
+                statusDetail: "Detected over USB but could not open an MTP session. If applicable, unlock the device and select MTP or File Transfer, then close other MTP applications."
             )
         }
         defer { LIBMTP_Release_Device(device) }
@@ -242,7 +242,7 @@ actor LibMTPDeviceDiscovery: MTPDeviceDiscovering {
             availability: storageIsReady ? .ready : .unavailable,
             statusDetail: storageIsReady
                 ? nil
-                : "The device opened, but its storage list could not be read. Reconnect the phone and try again."
+                : "The device opened, but its storage list could not be read. Reconnect the device and try again."
         )
     }
 

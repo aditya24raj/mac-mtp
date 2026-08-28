@@ -17,7 +17,7 @@ struct DiagnosticsView: View {
             Text("Diagnostics")
                 .font(.title2.bold())
 
-            Text("Unplug and reconnect the phone, do the thing that went wrong, then paste this into Terminal. It writes the last \(DiagnosticsCommand.window) of logs to \(DiagnosticsCommand.outputPath) — email that file to \(DiagnosticsCommand.supportEmail).")
+            Text("Unplug and reconnect the device, do the thing that went wrong, then paste this into Terminal. It writes the last \(DiagnosticsCommand.window) of logs to \(DiagnosticsCommand.outputPath) — email that file to \(DiagnosticsCommand.supportEmail).")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
@@ -37,7 +37,7 @@ struct DiagnosticsView: View {
 
                 Spacer()
 
-                Text("The file lists file and folder names from the phone.")
+                Text("The file lists file and folder names from the device.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

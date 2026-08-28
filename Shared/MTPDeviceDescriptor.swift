@@ -58,7 +58,7 @@ struct MTPDeviceDescriptor: Codable, Hashable, Identifiable, Sendable {
         if !trimmedModel.isEmpty { return trimmedModel }
 
         let trimmedManufacturer = manufacturer.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmedManufacturer.isEmpty ? "Android device" : trimmedManufacturer
+        return trimmedManufacturer.isEmpty ? "MTP device" : trimmedManufacturer
     }
 
     static func makeStableID(

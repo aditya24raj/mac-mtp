@@ -117,7 +117,7 @@ final class MTPDeviceSession: @unchecked Sendable {
         }
 
         throw MTPBackendError.deviceUnavailable(
-            "The phone may be locked or another application may own its MTP session."
+            "The device may be locked or another application may own its MTP session."
         )
     }
 
