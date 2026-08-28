@@ -28,7 +28,10 @@ Finder → File Provider extension → MTPBackend → LibMTPBackend → MTPDevic
 | `MacMTPFileProvider/FileProviderEnumerator.swift` | Folder listing and the working-set change feed. Where a large folder gets reported short and topped up. |
 | `MacMTPFileProvider/FolderRemainderQueue.swift` | What each browsed folder still owes Finder. The hand-off between a folder's enumerator and the working set's. |
 | `MacMTPFileProvider/MTP/MTPBackend.swift` | The protocol, the errors, and two trivial backends. |
-| `MacMTPFileProvider/MTP/LibMTPBackend.swift` | The real one. Big, and the biggest thing left to understand. |
+| `MacMTPFileProvider/MTP/LibMTPBackend.swift` | The real one. Reads and writes objects. Still the biggest thing left to understand. |
+| `MacMTPFileProvider/MTP/MTPFolderCache.swift` | What this session has read, and the read already in flight for a folder nobody has an answer for yet. |
+| `MacMTPFileProvider/MTP/LibMTPBulkMetadata.swift` | Reading a folder in three transactions instead of one per child, and when this device may still be asked. |
+| `MacMTPFileProvider/MTP/LibMTPEventReader.swift` | The interrupt endpoint the phone announces its own changes on. Outlives any one backend, on purpose. |
 | `MacMTPFileProvider/MTP/MTPDeviceSession.swift` | The one place USB is touched: one queue, two lanes, one never-released libmtp handle. |
 | `MacMTPFileProvider/MTP/MTPTuning.swift` | **Every measured constant, on one screen.** Read this early. |
 
@@ -36,7 +39,8 @@ Finder → File Provider extension → MTPBackend → LibMTPBackend → MTPDevic
 |---|---|
 | `MacMTPApp/MTPDeviceDiscoveryController.swift` | USB hotplug, and the three cases that still need a clock. |
 | `MacMTPApp/DomainController.swift` | Reconciles connected phones against Finder's domains. |
-| `MacMTPApp/TransferWindow.swift` | The Transfers panel. Finder's own copy sheet shows no progress for this, which is why it exists. |
+| `MacMTPApp/TransferWindow.swift` | The Transfers panel: when it appears, and how tall it is. Finder's own copy sheet shows no progress, which is why it exists. |
+| `MacMTPApp/TransferWindowContent.swift` | What is drawn in that panel. Meets the file above at `contentHeight`. |
 
 ## Four things that will otherwise surprise you
 
