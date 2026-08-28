@@ -1,3 +1,8 @@
+> **Archived phase brief.** This document describes the original fake-device,
+> read-only proof of concept. It is retained for historical context and is not
+> the current project plan. See the repository [README](../../README.md) for
+> current behavior.
+
 We are building **mac-mtp**, a macOS app that exposes an Android MTP device inside Finder.
 
 We previously prototyped this as:
