@@ -1,4 +1,17 @@
+import FileProvider
 import Foundation
+
+/// The File Provider framework brokers an anonymous XPC endpoint for this
+/// interface, so neither side needs a globally named Mach service.
+@objc protocol MTPTransferReportServiceProtocol {
+    func fetchTransferReport(reply: @escaping (Data?) -> Void)
+}
+
+enum MTPTransferReportService {
+    static let name = NSFileProviderServiceName(
+        rawValue: "dev.mac-mtp.transfer-report"
+    )
+}
 import notify
 
 /// One file materialization, as the extension performing it last reported it.
@@ -301,40 +314,18 @@ struct MTPTransferRateEstimator: Sendable {
     }
 }
 
-/// Reads and writes transfer reports in the shared App Group container.
-///
-/// The extension and the containing app are separate sandboxed processes with
-/// no direct connection, and the extension is launched by `fileproviderd` rather
-/// than by the app. The App Group is the one channel both already have — it is
-/// where the device registry lives too.
+/// File-backed transfer-report sink retained for deterministic tests.
+/// Production publishes reports through File Provider's brokered service and
+/// does not share a filesystem container between the app and extension.
 struct MTPTransferActivityStore: Sendable {
     private let directoryURL: URL
-    /// Darwin notification posted after every write. Sandboxed processes may
-    /// only use names within their App Group, hence the prefix. It is a
-    /// latency optimization, not the mechanism: readers still poll, so a
-    /// notification the system declines to deliver costs nothing.
+    /// Darwin notification posted after every write. This is a latency
+    /// optimization for injected tests; readers still poll.
     private let notificationName: String
 
     init(directoryURL: URL, notificationName: String) {
         self.directoryURL = directoryURL
         self.notificationName = notificationName
-    }
-
-    static func live(bundle: Bundle = .main) throws -> MTPTransferActivityStore {
-        guard let identifier = bundle.object(forInfoDictionaryKey: "MTPAppGroup") as? String,
-              !identifier.isEmpty
-        else {
-            throw MTPDeviceRegistryError.missingAppGroupIdentifier
-        }
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: identifier
-        ) else {
-            throw MTPDeviceRegistryError.unavailableAppGroupContainer(identifier)
-        }
-        return MTPTransferActivityStore(
-            directoryURL: containerURL.appendingPathComponent("Transfers", isDirectory: true),
-            notificationName: identifier + ".transfer-activity"
-        )
     }
 
     func write(_ report: MTPTransferReport) throws {

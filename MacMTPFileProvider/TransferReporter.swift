@@ -1,18 +1,19 @@
+import FileProvider
 import Foundation
 
-/// Publishes this domain's in-flight transfers to the shared App Group so the
-/// containing app's Transfers panel can show what Finder's copy sheet cannot.
+/// Publishes this domain's in-flight transfers to the File Provider service
+/// endpoint so the containing app's Transfers panel can show what Finder's
+/// copy sheet cannot.
 ///
 /// Uploads have the same problem as downloads and are reported the same way.
 /// Finder is if anything blinder in that direction: it finishes writing the
 /// file into the domain in a moment and considers the copy done, while the
 /// object has not started moving over USB yet.
 ///
-/// This runs on the libmtp progress callback, which fires around 1700
-/// times a second inside the blocking C transfer call. Two rules follow from
-/// that: reports are throttled to a rate a person can read, and the file write
-/// itself is handed to a private queue so nothing on the USB path ever waits on
-/// the filesystem.
+/// This runs on the libmtp progress callback, which fires around 1700 times a
+/// second inside the blocking C transfer call, so reports are throttled to a
+/// rate a person can read. The optional persistence sink used by tests stays on
+/// a private queue so nothing on the USB path waits on the filesystem.
 final class TransferReporter: @unchecked Sendable {
     /// Fast enough to look live, slow enough that a 20-second download costs
     /// about 130 small writes rather than 34,000.
@@ -22,7 +23,9 @@ final class TransferReporter: @unchecked Sendable {
     /// it does. Well inside `MTPTransferActivity.heartbeatTimeout`.
     static let defaultHeartbeatInterval: TimeInterval = 2
 
-    private let store: MTPTransferActivityStore
+    /// Retained as an injected test sink. Production reads the in-memory report
+    /// through `NSFileProviderServiceSource`, without shared-container I/O.
+    private let store: MTPTransferActivityStore?
     private let flushInterval: TimeInterval
     private let heartbeatInterval: TimeInterval?
     private let now: @Sendable () -> Date
@@ -33,7 +36,7 @@ final class TransferReporter: @unchecked Sendable {
     private var heartbeatTimer: DispatchSourceTimer?
 
     init(
-        store: MTPTransferActivityStore,
+        store: MTPTransferActivityStore? = nil,
         domainIdentifier: String,
         deviceName: String,
         flushInterval: TimeInterval = TransferReporter.defaultFlushInterval,
@@ -149,6 +152,11 @@ final class TransferReporter: @unchecked Sendable {
         queue.sync {}
     }
 
+    func encodedReport() -> Data? {
+        let snapshot = lock.withLock { report }
+        return try? JSONEncoder().encode(snapshot)
+    }
+
     private func flush(force: Bool) {
         let pending: MTPTransferReport? = lock.withLock {
             let timestamp = now()
@@ -161,7 +169,7 @@ final class TransferReporter: @unchecked Sendable {
         }
         guard let pending else { return }
 
-        let store = self.store
+        guard let store = self.store else { return }
         queue.async {
             do {
                 try store.write(pending)
@@ -199,5 +207,52 @@ final class TransferReporter: @unchecked Sendable {
             return timer
         }
         timer?.cancel()
+    }
+}
+
+private final class MTPTransferReportServiceObject: NSObject,
+    MTPTransferReportServiceProtocol
+{
+    private let reporter: TransferReporter
+
+    init(reporter: TransferReporter) {
+        self.reporter = reporter
+    }
+
+    func fetchTransferReport(reply: @escaping (Data?) -> Void) {
+        reply(reporter.encodedReport())
+    }
+}
+
+final class MTPTransferReportServiceSource: NSObject, NSFileProviderServiceSource,
+    NSXPCListenerDelegate
+{
+    let serviceName: NSFileProviderServiceName = MTPTransferReportService.name
+    let isRestricted = true
+
+    private let listener = NSXPCListener.anonymous()
+    private let serviceObject: MTPTransferReportServiceObject
+
+    init(reporter: TransferReporter) {
+        serviceObject = MTPTransferReportServiceObject(reporter: reporter)
+        super.init()
+        listener.delegate = self
+        listener.resume()
+    }
+
+    func makeListenerEndpoint() throws -> NSXPCListenerEndpoint {
+        listener.endpoint
+    }
+
+    func listener(
+        _ listener: NSXPCListener,
+        shouldAcceptNewConnection connection: NSXPCConnection
+    ) -> Bool {
+        connection.exportedInterface = NSXPCInterface(
+            with: MTPTransferReportServiceProtocol.self
+        )
+        connection.exportedObject = serviceObject
+        connection.resume()
+        return true
     }
 }

@@ -1,8 +1,4 @@
-// Replace these two values before attempting a signed Finder integration run.
-// Xcode's Signing & Capabilities editor can also write DEVELOPMENT_TEAM for you.
+// Replace these values for a development- or distribution-signed build.
+// The ad-hoc DMG workflow does not require a development team.
 DEVELOPMENT_TEAM =
 PRODUCT_BUNDLE_ID_PREFIX = com.example
-
-// Both the containing app and extension must use the same App Group. With
-// automatic signing, Xcode registers this value for the selected team.
-MTP_APP_GROUP = group.$(PRODUCT_BUNDLE_ID_PREFIX).mac-mtp

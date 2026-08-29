@@ -20,8 +20,6 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
-	<key>MTPAppGroup</key>
-	<string>$(MTP_APP_GROUP)</string>
 	<key>CFBundleIcons</key>
 	<dict>
 		<key>CFBundlePrimaryIcon</key>
@@ -32,8 +30,6 @@
 	</dict>
 	<key>NSExtension</key>
 	<dict>
-		<key>NSExtensionFileProviderDocumentGroup</key>
-		<string>$(MTP_APP_GROUP)</string>
 		<key>NSExtensionFileProviderDownloadPipelineDepth</key>
 		<integer>2</integer>
 		<key>NSExtensionFileProviderUploadPipelineDepth</key>

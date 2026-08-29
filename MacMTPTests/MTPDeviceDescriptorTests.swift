@@ -81,6 +81,21 @@ final class MTPDeviceDescriptorTests: XCTestCase {
         )
     }
 
+    func testDescriptorRoundTripsThroughFileProviderDomainUserInfo() throws {
+        let descriptor = makeDescriptor()
+
+        let decoded = try MTPDeviceDescriptor.fromDomainUserInfo(
+            descriptor.domainUserInfo
+        )
+
+        XCTAssertEqual(decoded, descriptor)
+    }
+
+    func testMissingFileProviderDomainUserInfoDoesNotInventADevice() throws {
+        XCTAssertNil(try MTPDeviceDescriptor.fromDomainUserInfo(nil))
+        XCTAssertNil(try MTPDeviceDescriptor.fromDomainUserInfo(["other": Data()]))
+    }
+
     func testRegistryRoundTripsDeviceAndResolvesDomain() throws {
         let directoryURL = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)

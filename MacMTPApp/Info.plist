@@ -28,7 +28,5 @@
 	     policy only when the user explicitly opens the app. -->
 	<key>LSUIElement</key>
 	<true/>
-	<key>MTPAppGroup</key>
-	<string>$(MTP_APP_GROUP)</string>
 </dict>
 </plist>

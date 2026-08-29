@@ -1,15 +1,12 @@
 import Foundation
 
 enum MTPDeviceRegistryError: LocalizedError, Sendable {
-    case missingAppGroupIdentifier
-    case unavailableAppGroupContainer(String)
+    case unavailableApplicationSupportContainer
 
     var errorDescription: String? {
         switch self {
-        case .missingAppGroupIdentifier:
-            "The MTP App Group identifier is missing from the bundle configuration."
-        case let .unavailableAppGroupContainer(identifier):
-            "The shared App Group container is unavailable for \(identifier)."
+        case .unavailableApplicationSupportContainer:
+            "The application support container is unavailable."
         }
     }
 }
@@ -19,10 +16,10 @@ struct MTPDeviceRegistry: Sendable {
     /// events that normally clear it.
     ///
     /// A snapshot is an index of a phone's file tree — every browsed folder and
-    /// file name, with sizes and dates — held in the clear in the App Group
-    /// container. It exists only to answer `enumerator(for:)` synchronously
-    /// after macOS relaunches the extension, which happens inside a single
-    /// connected session, so unplugging the phone or quitting the app disposes
+    /// file name, with sizes and dates. It exists only to answer
+    /// `enumerator(for:)` synchronously after macOS relaunches the extension,
+    /// which happens inside a single connected session, so unplugging the
+    /// phone or quitting the app disposes
     /// of it. This bound is what covers the case where neither ran: a crash, a
     /// force quit, or a machine that lost power. Expiring one costs a single
     /// cold browse, which is why the window is short rather than generous.
@@ -35,18 +32,17 @@ struct MTPDeviceRegistry: Sendable {
     }
 
     static func live(bundle: Bundle = .main) throws -> MTPDeviceRegistry {
-        guard let identifier = bundle.object(forInfoDictionaryKey: "MTPAppGroup") as? String,
-              !identifier.isEmpty
-        else {
-            throw MTPDeviceRegistryError.missingAppGroupIdentifier
+        guard let containerURL = FileManager.default.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first else {
+            throw MTPDeviceRegistryError.unavailableApplicationSupportContainer
         }
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: identifier
-        ) else {
-            throw MTPDeviceRegistryError.unavailableAppGroupContainer(identifier)
-        }
+        let owner = bundle.bundleIdentifier ?? "dev.mac-mtp.app"
         return MTPDeviceRegistry(
-            directoryURL: containerURL.appendingPathComponent("DeviceRegistry", isDirectory: true)
+            directoryURL: containerURL
+                .appendingPathComponent(owner, isDirectory: true)
+                .appendingPathComponent("DeviceRegistry", isDirectory: true)
         )
     }
 

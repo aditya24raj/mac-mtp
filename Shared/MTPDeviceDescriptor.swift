@@ -10,6 +10,7 @@ struct MTPStorageDescriptor: Codable, Hashable, Sendable {
 
 struct MTPDeviceDescriptor: Codable, Hashable, Identifiable, Sendable {
     static let domainIdentifierPrefix = "dev.mac-mtp.device.mtp-"
+    static let domainUserInfoKey = "dev.mac-mtp.device-descriptor"
 
     enum Availability: String, Codable, Hashable, Sendable {
         case ready
@@ -59,6 +60,20 @@ struct MTPDeviceDescriptor: Codable, Hashable, Identifiable, Sendable {
 
         let trimmedManufacturer = manufacturer.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmedManufacturer.isEmpty ? "MTP device" : trimmedManufacturer
+    }
+
+    /// File Provider persists this value with the domain and gives the same
+    /// domain to the extension at launch. That makes the system the bootstrap
+    /// channel instead of cross-process shared-file state.
+    var domainUserInfo: [AnyHashable: Any] {
+        get throws {
+            [Self.domainUserInfoKey: try JSONEncoder().encode(self)]
+        }
+    }
+
+    static func fromDomainUserInfo(_ userInfo: [AnyHashable: Any]?) throws -> Self? {
+        guard let data = userInfo?[domainUserInfoKey] as? Data else { return nil }
+        return try JSONDecoder().decode(Self.self, from: data)
     }
 
     static func makeStableID(

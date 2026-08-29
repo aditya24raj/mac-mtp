@@ -63,8 +63,8 @@ behind these values, including superseded sizes, belongs in
 - `MacMTPFileProvider/MTP/` contains the FileProvider-independent MTP model,
   backend protocol, real backend, metadata cache, event handling, USB scheduler,
   per-device session, and measured tuning constants.
-- `Shared/` contains device descriptors, the App Group registry, and domain
-  identifiers shared by the app and extension.
+- `Shared/` contains device descriptors, app-private registry persistence,
+  transfer models, and domain identifiers used by the app and extension.
 - `MacMTPTests/` contains the logic tests and test-only `FakeMTPBackend`.
 - `Native/CLibMTP/` exposes the vendored libmtp headers and the version-pinned
   bulk-property shim to Swift.
@@ -115,7 +115,7 @@ interactive request.
 
 ## Prerequisites and signing
 
-- macOS 14 or newer
+- macOS 15 or newer
 - Xcode 16 or newer (currently tested with Xcode 26.6)
 - An Apple Development team and certificate able to provision an App Group
 
@@ -128,12 +128,13 @@ Select the same team for the `MacMTP` and `MacMTPFileProvider` targets, or set:
 ```xcconfig
 DEVELOPMENT_TEAM = YOUR_TEAM_ID
 PRODUCT_BUNDLE_ID_PREFIX = com.yourcompany
-MTP_APP_GROUP = group.$(PRODUCT_BUNDLE_ID_PREFIX).mac-mtp
 ```
 
-Both targets must use the same `MTP_APP_GROUP`. The extension also uses it as
-`NSExtensionFileProviderDocumentGroup`. Automatic App Group registration is
-enabled in the shared build settings.
+The device descriptor needed to open a phone is persisted by File Provider in
+the domain's `userInfo`, and the provider keeps its metadata cache in its own
+sandbox. Transfer progress uses File Provider's brokered service channel and an
+anonymous XPC endpoint. The app's discovery cache lives in its private
+Application Support container. No App Group or shared container is required.
 
 ### Vendored native dependencies
 

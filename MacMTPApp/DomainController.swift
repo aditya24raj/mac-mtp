@@ -213,7 +213,13 @@ final class DeviceDomainController: ObservableObject {
             )
             for device in readyDevices {
                 let existing = existingDomains[device.domainIdentifierRawValue]
-                if existing == nil || existing?.displayName != device.displayName {
+                let embeddedDevice = existing.flatMap {
+                    try? MTPDeviceDescriptor.fromDomainUserInfo($0.userInfo)
+                }
+                if existing == nil
+                    || existing?.displayName != device.displayName
+                    || embeddedDevice != device
+                {
                     try await addDomain(for: device)
                 }
             }
@@ -286,7 +292,7 @@ final class DeviceDomainController: ObservableObject {
     }
 
     private func addDomain(for device: MTPDeviceDescriptor) async throws {
-        let domain = Self.makeDomain(for: device)
+        let domain = try Self.makeDomain(for: device)
         Self.logger.info(
             "Registering real device \(device.displayName, privacy: .public) as \(domain.identifier.rawValue, privacy: .public)"
         )
@@ -316,11 +322,12 @@ final class DeviceDomainController: ObservableObject {
         return domain
     }
 
-    private static func makeDomain(for device: MTPDeviceDescriptor) -> NSFileProviderDomain {
+    private static func makeDomain(for device: MTPDeviceDescriptor) throws -> NSFileProviderDomain {
         let domain = NSFileProviderDomain(
             identifier: NSFileProviderDomainIdentifier(device.domainIdentifierRawValue),
             displayName: device.displayName
         )
+        domain.userInfo = try device.domainUserInfo
         domain.supportsSyncingTrash = false
         return domain
     }

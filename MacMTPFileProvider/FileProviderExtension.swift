@@ -3,7 +3,7 @@ import Foundation
 import UniformTypeIdentifiers
 
 final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
-    NSFileProviderThumbnailing, @unchecked Sendable
+    NSFileProviderThumbnailing, NSFileProviderServicing, @unchecked Sendable
 {
     private let domain: NSFileProviderDomain
     private let manager: NSFileProviderManager?
@@ -12,35 +12,42 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
     /// Shared by every enumerator in the domain: folders record what they
     /// withheld, and the working set is what delivers it.
     private let remainders = FolderRemainderQueue()
-    /// Carries transfer progress in both directions to the containing app's
-    /// Transfers panel, because Finder's copy sheet shows none. Absent only when
-    /// the App Group is unavailable, which no transfer depends on.
-    private let transferReporter: TransferReporter?
+    /// Carries transfer progress to the containing app's Transfers panel,
+    /// because Finder's copy sheet shows none. File Provider brokers the XPC
+    /// endpoint exposed alongside it.
+    private let transferReporter: TransferReporter
+    private let transferService: MTPTransferReportServiceSource
 
     required init(domain: NSFileProviderDomain) {
         self.domain = domain
         manager = NSFileProviderManager(for: domain)
         let domainIdentifier = domain.identifier.rawValue
+        let reporter = TransferReporter(
+            domainIdentifier: domainIdentifier,
+            deviceName: domain.displayName
+        )
+        transferReporter = reporter
+        transferService = MTPTransferReportServiceSource(reporter: reporter)
         let backendDescription: String
 
         if MTPDeviceDescriptor.matches(domainIdentifierRawValue: domainIdentifier) {
             do {
-                let registry = try MTPDeviceRegistry.live()
-                if let realDevice = try registry.device(forDomainIdentifier: domainIdentifier) {
+                if let realDevice = try MTPDeviceDescriptor.fromDomainUserInfo(domain.userInfo),
+                   realDevice.domainIdentifierRawValue == domainIdentifier {
                     backend = LibMTPBackend(
                         device: realDevice,
-                        metadataSnapshotURL: registry.metadataSnapshotURL(for: realDevice)
+                        metadataSnapshotURL: Self.metadataSnapshotURL(for: realDevice)
                     )
                     backendDescription = "real device \(realDevice.displayName)"
                 } else {
                     backend = UnavailableMTPBackend(
-                        detail: "No saved descriptor matches this File Provider domain."
+                        detail: "No embedded device descriptor matches this File Provider domain."
                     )
-                    backendDescription = "missing real-device descriptor"
+                    backendDescription = "missing embedded real-device descriptor"
                 }
             } catch {
                 backend = UnavailableMTPBackend(detail: error.localizedDescription)
-                backendDescription = "unavailable real-device registry"
+                backendDescription = "invalid embedded real-device descriptor"
             }
         } else if PlaceholderDomain.matches(domainIdentifierRawValue: domainIdentifier) {
             // macOS enumerates hidden domains too, so this one needs a root to
@@ -52,13 +59,6 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
             backendDescription = "unknown domain"
         }
 
-        transferReporter = (try? MTPTransferActivityStore.live()).map { store in
-            TransferReporter(
-                store: store,
-                domainIdentifier: domainIdentifier,
-                deviceName: domain.displayName
-            )
-        }
         super.init()
 
         // A photo taken on the phone belongs to no Finder request, so the only
@@ -70,6 +70,19 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
         ProviderLog.lifecycle.info(
             "Initialized \(backendDescription, privacy: .public), domain \(domain.identifier.rawValue, privacy: .public)"
         )
+    }
+
+    /// Metadata is consumed only by this extension. Keeping it in the
+    /// extension's sandbox avoids making Finder enumeration depend on
+    /// cross-process shared-file state while preserving warm extension restarts.
+    private static func metadataSnapshotURL(for device: MTPDeviceDescriptor) -> URL {
+        let cacheRoot = FileManager.default.urls(
+            for: .cachesDirectory,
+            in: .userDomainMask
+        ).first ?? FileManager.default.temporaryDirectory
+        return cacheRoot
+            .appendingPathComponent("MTPMetadata", isDirectory: true)
+            .appendingPathComponent(device.stableID + "-v3.json", isDirectory: false)
     }
 
     /// Queues a re-read of the folders the device changed under us and asks the
@@ -100,10 +113,23 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension,
         taskRegistry.invalidate()
         backend.invalidate()
         remainders.removeAll()
-        transferReporter?.invalidate()
+        transferReporter.invalidate()
         ProviderLog.lifecycle.info(
             "Invalidating extension for domain \(self.domain.identifier.rawValue, privacy: .public)"
         )
+    }
+
+    func supportedServiceSources(
+        for itemIdentifier: NSFileProviderItemIdentifier,
+        completionHandler: @escaping (
+            [any NSFileProviderServiceSource]?,
+            (any Error)?
+        ) -> Void
+    ) -> Progress {
+        let progress = Progress(totalUnitCount: 1)
+        completionHandler([transferService], nil)
+        progress.completedUnitCount = 1
+        return progress
     }
 
     // MARK: - The shape every request has
