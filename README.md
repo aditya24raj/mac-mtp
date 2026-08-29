@@ -117,7 +117,8 @@ interactive request.
 
 - macOS 15 or newer
 - Xcode 16 or newer (currently tested with Xcode 26.6)
-- An Apple Development team and certificate able to provision an App Group
+- An Apple Development team and certificate for normal Xcode signing; the
+  ad-hoc DMG workflow below does not require one
 
 No Homebrew installation or runtime network access is required. Universal
 libmtp and libusb dylibs are checked into `Vendor/` and linked through
@@ -150,13 +151,14 @@ notice, and runs verification before replacing `Vendor/` artifacts.
 The vendored libmtp is modified to export the bulk-property function used by
 `Native/CLibMTP/shim.h`. `Scripts/package-lgpl-source.sh` creates the
 reproducible corresponding-source archive and checksum that must accompany a
-distributed binary. The repository does not yet contain a disk-image or release
-packaging step, so distribution is not complete until that archive is bundled.
+distributed binary. `Scripts/build-adhoc-dmg.sh` includes both artifacts when
+it packages a development build in a disk image.
 
 ## Build and run
 
 1. Open `MacMTP.xcodeproj` in Xcode.
-2. Resolve signing for both targets with the same team and App Group.
+2. Resolve signing for both targets with the same team, or use the ad-hoc DMG
+   workflow below.
 3. Connect and unlock an Android phone, select **File Transfer / Android Auto**,
    and close any other application that may own the MTP session.
 4. Run the shared `MacMTP` scheme on **My Mac**.
@@ -190,6 +192,24 @@ xcodebuild -project MacMTP.xcodeproj \
 Run tests by replacing `build` with `test`. Adding
 `CODE_SIGNING_ALLOWED=NO` provides a compile-only check; an unsigned build
 cannot register a working Finder provider.
+
+### Ad-hoc DMG
+
+For a development build that can be copied to another Mac without an Apple
+Development certificate, run:
+
+```sh
+./Scripts/build-adhoc-dmg.sh
+```
+
+The script builds both architectures, signs the native libraries, File Provider
+extension, and containing app ad hoc, verifies the result, and writes a compact
+drag-to-install disk image to `.build/dist/MacMTP-adhoc.dmg`. Its **Open Source**
+folder contains the required LGPL source archive and checksum. The source
+packaging step needs network access the first time. An ad-hoc build is neither
+Developer ID signed nor notarized: each destination Mac must approve it in
+Privacy & Security and enable Mac MTP under Login Items & Extensions -> File
+Providers.
 
 The C shim also has a device-free AddressSanitizer harness:
 

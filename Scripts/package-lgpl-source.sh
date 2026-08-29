@@ -13,8 +13,9 @@
 # obligation outright, with nothing left hosted that has to keep resolving for
 # as long as the build is in someone's hands.
 #
-# Nothing in this repository places it yet. There is no packaging step; this
-# script exists so that when one is written, the artifact is ready to pick up.
+# Scripts/build-adhoc-dmg.sh places the resulting archive and checksum beside
+# the app in its development disk image. Other release pipelines must likewise
+# ship both files wherever they hand over the binary.
 #
 #   ./Scripts/package-lgpl-source.sh [output-directory]
 #
@@ -283,6 +284,7 @@ Ship both beside the app -- inside the disk image, or wherever the binary is
 handed over. The LGPL obligation is discharged by the source accompanying the
 binary, so nothing here has to stay hosted anywhere.
 
-This script does not place the archive itself. There is no packaging step in
-this repository yet; when there is, this is the artifact it picks up.
+This script only creates the archive. Scripts/build-adhoc-dmg.sh places it in
+the development disk image; other release pipelines must place it alongside
+the binary themselves.
 NEXT
