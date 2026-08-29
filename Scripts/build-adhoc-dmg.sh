@@ -126,9 +126,6 @@ tell application "Finder"
         set arrangement of theViewOptions to not arranged
         set icon size of theViewOptions to 96
         set text size of theViewOptions to 13
-        set position of item "Mac MTP.app" of container window to {170, 205}
-        set position of item "Applications" of container window to {490, 205}
-        set position of item "Open Source" of container window to {575, 320}
         update without registering applications
         delay 2
         close
