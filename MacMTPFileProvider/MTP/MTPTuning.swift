@@ -36,7 +36,7 @@ enum MTPTuning {
     /// finished. Bought entirely in blank window; return to 25 if opening a
     /// large folder reads as a flash of rows then a wait.
     /// [why](../../Docs/Measurements.md#first-chunk-size)
-    static let firstChunkSize = 5
+    static let firstChunkSize = 100
 
     /// Largest folder still reported whole by its first pass, never touching
     /// the change feed. Deliberately not lowered alongside `firstChunkSize`.
