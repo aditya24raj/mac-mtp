@@ -1,20 +1,13 @@
 import Dispatch
 import OSLog
 
-/// The extension's loggers, named in one place.
-///
-/// Deliberately a different subsystem from the app's `AppLog`, for the reasons
-/// given there. Same `dev.mac-mtp.` prefix, so one predicate can ask for both
-/// sides of a session; the last component says which process the line came
-/// from.
-enum FSKitLog {
-    static let subsystem = "dev.mac-mtp.fskit"
+/// The MTP core's own loggers, kept separate from `AppLog` so this
+/// framework-independent layer never has to reach into `MacMTPApp`.
+enum MTPCoreLog {
+    static let subsystem = "dev.mac-mtp.core"
 
-    static let lifecycle = Logger(subsystem: subsystem, category: "extension")
-    static let enumeration = Logger(subsystem: subsystem, category: "enumeration")
-    static let lookup = Logger(subsystem: subsystem, category: "lookup")
-    static let fetch = Logger(subsystem: subsystem, category: "fetch")
     static let backend = Logger(subsystem: subsystem, category: "mtp-backend")
+    static let metadataCache = Logger(subsystem: subsystem, category: "metadata-cache")
 }
 
 extension DispatchTime {

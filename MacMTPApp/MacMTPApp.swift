@@ -7,8 +7,8 @@ struct MacMTPApp: App {
 
     var body: some Scene {
         // This scene supplies the SwiftUI application lifecycle but creates no
-        // window at launch. The delegate owns every real window lazily, so a
-        // login launch has no window to hide and cannot flash one on screen.
+        // window at launch. AppDelegate opens the real main window itself, so
+        // this empty scene never gets a chance to flash one of its own first.
         Settings {
             EmptyView()
         }

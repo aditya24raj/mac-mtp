@@ -28,8 +28,8 @@ actor LibMTPDeviceDiscovery: MTPDeviceDiscovering {
         LIBMTP_Init()
     }()
 
-    /// Reopening a ready device on every scan would contend with the FSKit
-    /// extension's MTP session, so cached metadata is reused. Storage
+    /// Reopening a ready device on every scan would contend with an open
+    /// browser session's MTP session, so cached metadata is reused. Storage
     /// can still change under a connected phone, so refresh it occasionally.
     ///
     /// This is measured in elapsed time rather than in scans: hotplug callbacks
@@ -138,8 +138,8 @@ actor LibMTPDeviceDiscovery: MTPDeviceDiscovering {
         }
     }
 
-    /// libmtp cannot always detect a device while this app's FSKit
-    /// extension owns its MTP interface. libusb can still see whether the USB
+    /// libmtp cannot always detect a device while an open browser session
+    /// owns its MTP interface. libusb can still see whether the USB
     /// device is physically attached, preventing a false disconnect/removal.
     private nonisolated static func cachedDevicesStillPresentOnUSB(
         _ cachedDevicesByUSBKey: [USBKey: MTPDeviceDescriptor]

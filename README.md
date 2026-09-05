@@ -1,115 +1,71 @@
 # mac-mtp
 
-mac-mtp is a native, read-only FSKit filesystem for browsing Android MTP
-devices in Finder. A small SwiftUI host discovers connected devices; the
-`MacMTPFSKit` extension maps filesystem operations directly to the existing
-libmtp backend. File reads use MTP partial-object requests, so opening or
-seeking in a file does not first materialize the whole object into a File
-Provider replica.
+mac-mtp is a native, read-only browser for Android MTP devices, built into the
+app itself. One window lists connected devices in a sidebar and, beside it,
+the selected device's files and folders, read directly from the libmtp
+backend — no Finder mount, no system
+extension. File reads use MTP partial-object requests, so opening a file does
+not first materialize the whole object.
 
-This branch intentionally supports macOS 26.4 and newer. The former replicated
-File Provider adapter and its transfer UI have been removed. Mutating FSKit
-operations return `EROFS`; the backend's write primitives remain available for
-a later writable phase.
+This branch intentionally supports macOS 26.4 and newer. The app has, in
+order, shed a replicated File Provider adapter, an FSKit volume that mounted
+the device in Finder, and their transfer/mount UI — each removed in favor of
+the next simpler mechanism. The backend's write primitives (create, delete,
+move, replace) remain available for a later writable phase; the browser itself
+only reads for now.
 
 ## Architecture
 
 ```text
-Finder / VFS
+FileBrowserView (SwiftUI)
     ↓
-FSKit (`MacMTPFSKit`)
+FileBrowserSession
     ↓
 MTPBackend → LibMTPBackend → MTPDeviceSession
                                    ↓
                            libmtp/libusb → Android
 ```
 
-Each mounted device exposes its MTP storage roots at the filesystem root. MTP
-items keep path-based identities because Android responders may renumber or
-reuse object handles during a connection. Handles are session-local lookup
-data and are verified before reads.
-
-The extension implements activation, lookup, complete directory enumeration,
-attributes, open/close, and ranged reads. It reports read-only mount options
-and rejects create, write, remove, rename, linking, and attribute mutation.
-Directory metadata is cached in memory and persisted without file contents;
-stale listings are refreshed before FSKit returns them.
+A `FileBrowserSession` is the only thing in the process allowed to hold an
+open `MTPDeviceSession`/`LibMTPBackend` pair at a time; background device
+discovery stands down while one is open. MTP items keep path-based identities
+because Android responders may renumber or reuse object handles during a
+connection — handles are session-local lookup data, verified before reads.
 
 ## Requirements
 
 - macOS 26.4 or newer
 - Xcode 26.4 or newer
-- An Apple Development provisioning profile containing the
-  `com.apple.developer.fskit.fsmodule` entitlement for live mounts
 
 The universal libmtp and libusb dylibs are checked into `Vendor/`; no Homebrew
 installation or runtime network access is required.
 
-Set the same signing team for the `MacMTP` and `MacMTPFSKit` targets, or set:
+Set your own signing team, or set:
 
 ```xcconfig
 DEVELOPMENT_TEAM = YOUR_TEAM_ID
 PRODUCT_BUNDLE_ID_PREFIX = com.yourcompany
 ```
 
-An unsigned build is useful for compile checks but cannot register a working
-filesystem module. Ad-hoc signing makes a structurally valid app, but macOS
-does not enable an FSKit module carrying this entitlement without suitable
-provisioning.
+An unsigned build is useful for compile checks. Running the app locally, even
+ad-hoc signed, works without any special provisioning — unlike the FSKit
+mount this app used to require, browsing a device needs no entitlement beyond
+ordinary USB device access.
 
-## Build and mount
+## Build and run
 
 1. Open `MacMTP.xcodeproj`, select the `MacMTP` scheme, and run it on **My
-   Mac** for compile-time development. A development run cannot perform a
-   privileged mount by itself.
-2. Build the signed installer and install it with the standard macOS Installer:
-
-   ```sh
-   ./Scripts/build-signed-helper-pkg.sh
-   open .build/dist/MacMTP-with-helper.pkg
-   ```
-
-   Administrator approval is required once during installation. The package
-   installs the signed app plus a constrained, signature-validated mount
-   helper; mounting does not request or handle an administrator password.
-3. Enable **Mac MTP File System** under **System Settings → General → Login
-   Items & Extensions → File System Extensions**. Use the individual extension
-   switch inside the category sheet.
-4. Connect and unlock an Android device, choose **File Transfer / Android
+   Mac**.
+2. Connect and unlock an Android device, choose **File Transfer / Android
    Auto**, and close other software that may own the MTP session.
-5. Open `/Applications/Mac MTP.app`, wait for the device to become ready, and
-   choose **Mount**. The device row then provides **Open in Finder** and
-   **Unmount** actions.
+3. In the app, select the device in the sidebar once it shows as ready; its
+   files appear beside it.
 
-The installed helper prepares the protected mount directory and a private,
-read-only 1 MB carrier image containing the device selector. It attaches that
-image without mounting it, then invokes FSKit in the logged-in user's extension
-session—the equivalent of:
+To build a distributable ad-hoc DMG instead:
 
 ```sh
-sudo install -d -o "$USER" '/Volumes/Mac MTP - Pixel'
-hdiutil attach -nomount -readonly \
-  -imagekey diskimage-class=CRawDiskImage /private/var/run/com.example.mac-mtp/mtp-DEVICE-ID.img
-mount -F -t macmtp -o rdonly /dev/diskN '/Volumes/Mac MTP - Pixel'
+./Scripts/build-adhoc-dmg.sh
 ```
-
-`-F` resolves `macmtp` as an FSKit module. The extension reads the tagged
-carrier header to select the specific discovered device. The carrier is needed
-because the macOS 26.5 `mount` frontend always constructs a block-device FSKit
-resource for its `special` argument; it doesn't construct a generic URL
-resource. Unmount from the app, Finder, Disk Utility, or:
-
-```sh
-diskutil unmount '/Volumes/Mac MTP - Pixel'
-```
-
-The helper first requests a normal unmount. If macOS reports `Resource busy`
-after FSKit has retained kernel-only vnode references, it retries that read-only
-volume with a forced unmount before detaching and removing the private carrier.
-
-The package build unregisters its DerivedData copy after producing the
-installer. This keeps the installed extension as the sole FSKit registration
-and avoids ambiguous extension launches during updates.
 
 Command-line compile check:
 
@@ -127,15 +83,18 @@ Run the logic tests by replacing `build` with `test`.
 
 ## Project layout
 
-- `MacMTPFSKit/` contains the FSKit lifecycle, volume, and item adapters.
+- `MacMTPApp/` contains device discovery, the browser session and the window
+  that hosts it (`ContentView.swift` is the sidebar/detail split),
+  login-item handling, and diagnostics. `FileBrowserSession.swift` holds
+  navigation/thumbnail/download logic testable against `FakeMTPBackend`;
+  `FileBrowserSession+Live.swift` is the only place that connects it to a real
+  device, kept separate so the rest doesn't need libmtp to compile.
 - `MacMTPFileProvider/MTP/` contains the framework-independent MTP model,
   cache, scheduler, device session, and libmtp backend. The directory name is
   historical; no File Provider adapter remains.
-- `MacMTPApp/` contains device discovery, the host UI, login-item handling, and
-  diagnostics.
 - `Shared/` contains device descriptors and app-private discovery persistence.
-- `MacMTPTests/` contains backend and cache logic tests using the deterministic
-  in-memory `FakeMTPBackend`.
+- `MacMTPTests/` contains backend, cache, and browser-session logic tests
+  using the deterministic in-memory `FakeMTPBackend`.
 - `Native/CLibMTP/` exposes vendored libmtp APIs and the bulk-property shim.
 - `Vendor/` contains pinned native libraries, licenses, and libmtp patches.
 
@@ -146,8 +105,7 @@ LGPL source archive.
 
 ## Diagnostics
 
-The app logs under `dev.mac-mtp.app`; the filesystem extension logs under
-`dev.mac-mtp.fskit`.
+The app logs under `dev.mac-mtp.app`; the MTP core logs under `dev.mac-mtp.core`.
 
 ```sh
 /usr/bin/log stream --style compact --level debug \
@@ -157,11 +115,9 @@ The app logs under `dev.mac-mtp.app`; the filesystem extension logs under
 The app's **Collect Diagnostics…** window provides a copyable command that
 exports recent matching log entries to the Desktop.
 
-While a volume is mounting or mounted, host-app MTP discovery is suspended so
-only the FSKit extension owns the phone's USB interface. The extension watches
-physical USB presence independently; cable removal invalidates the volume,
-cancels queued reads, and makes later callbacks fail with `ENXIO` rather than
-continuing to use a stale libmtp session.
+While a browser session is open, background MTP discovery is suspended so only
+that session owns the phone's USB interface; selecting another device, closing
+the window, or unplugging the device hands discovery back.
 
 The rationale and measurements behind backend constants remain in
 [`Docs/Measurements.md`](Docs/Measurements.md). The old File Provider phase

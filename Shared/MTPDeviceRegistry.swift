@@ -12,8 +12,9 @@ enum MTPDeviceRegistryError: LocalizedError, Sendable {
 }
 
 struct MTPDeviceRegistry: Sendable {
-    /// Cached discovery data only bridges periods when an already-mounted
-    /// FSKit extension owns the MTP interface and the host cannot reopen it.
+    /// Cached discovery data only bridges periods when an open
+    /// `FileBrowserSession` owns the MTP interface and the host cannot reopen
+    /// it.
     static let deviceSnapshotLifetime: TimeInterval = 24 * 60 * 60
 
     private let directoryURL: URL

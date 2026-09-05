@@ -24,9 +24,5 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
-	<!-- Start without a Dock icon. AppDelegate adopts the regular activation
-	     policy only when the user explicitly opens the app. -->
-	<key>LSUIElement</key>
-	<true/>
 </dict>
 </plist>

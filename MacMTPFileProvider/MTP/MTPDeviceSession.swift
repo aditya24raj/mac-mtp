@@ -47,9 +47,9 @@ final class MTPDeviceSession: @unchecked Sendable {
         }
     }
 
-    /// Opens the device named by an FSKit generic-resource selector and keeps
-    /// that handle for the lifetime of the extension process. `nil` selects
-    /// the first ready MTP device and is intended for development mounts.
+    /// Opens the device named by `selector` — a device's `stableID` — and
+    /// keeps that handle for the lifetime of the process. `nil` selects
+    /// the first ready MTP device and is intended for development use.
     static func connect(selector: String?) async throws -> MTPDeviceDescriptor {
         _ = initializeLibMTP
         return try await withCheckedThrowingContinuation { continuation in

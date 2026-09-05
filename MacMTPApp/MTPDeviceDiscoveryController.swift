@@ -145,9 +145,9 @@ final class MTPDeviceDiscoveryController: ObservableObject {
         scheduleReconcile()
     }
 
-    /// FSKit owns the phone's single MTP session while a mount is active.
+    /// A browse session owns the phone's single MTP session while it's open.
     /// Hotplug monitoring may continue, but discovery must not open a competing
-    /// libmtp handle until the volume has gone away.
+    /// libmtp handle until the session has closed.
     func setDeviceAccessSuspended(_ suspended: Bool) {
         guard suspended != isDeviceAccessSuspended else { return }
         isDeviceAccessSuspended = suspended

@@ -13,11 +13,9 @@ import Foundation
 /// is asking someone to select and copy a screenful of Terminal text, and what
 /// comes back is the last twenty lines of it.
 enum DiagnosticsCommand {
-    /// Both processes log under this prefix — `AppLog.subsystem` and
-    /// `FSKitLog.subsystem`. One predicate reaches both; see the note in
-    /// `AppLog` for why they are nonetheless separate subsystems.
+    /// `AppLog.subsystem` logs under this prefix.
     ///
-    /// `DiagnosticsCommandTests` holds this against both, so that renaming a
+    /// `DiagnosticsCommandTests` holds this against it, so that renaming the
     /// subsystem cannot quietly leave this command matching nothing.
     static let subsystemPrefix = "dev.mac-mtp."
 

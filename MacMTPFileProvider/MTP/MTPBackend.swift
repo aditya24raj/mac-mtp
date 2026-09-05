@@ -21,7 +21,8 @@ protocol MTPBackend: Sendable {
         progress: MTPTransferProgress?
     ) async throws
     /// Reads a range directly from an MTP object without first materializing
-    /// the whole file. FSKit uses this path for ordinary vnode reads.
+    /// the whole file — for a caller that wants part of a file, such as a
+    /// streamed preview, rather than a full download.
     func readContents(
         of id: MTPItemID,
         offset: UInt64,

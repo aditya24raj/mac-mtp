@@ -4,7 +4,7 @@
 # drag-to-install DMG.
 # The resulting image is intended for development and direct testing only. It
 # is not Developer ID signed or notarized, so every destination Mac must approve
-# it through Gatekeeper and enable the FSKit extension manually.
+# it through Gatekeeper.
 #
 # Usage:
 #
@@ -17,7 +17,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DERIVED_DATA="$ROOT/.build/AdHocDerivedData"
 APP="$DERIVED_DATA/Build/Products/Release/Mac MTP.app"
-FSKIT_EXTENSION="$APP/Contents/Extensions/MacMTPFSKit.appex"
 DIST="$ROOT/.build/dist"
 LGPL_SOURCE="$DIST/lgpl-source"
 DMG="${1:-$DIST/MacMTP-adhoc.dmg}"
@@ -69,7 +68,6 @@ xcodebuild \
     clean build
 
 [[ -d "$APP" ]] || fail "build did not produce $APP"
-[[ -d "$FSKIT_EXTENSION" ]] || fail "build did not produce $FSKIT_EXTENSION"
 for dylib in libusb-1.0.0.dylib libmtp.9.dylib; do
     path="$APP/Contents/Frameworks/$dylib"
     [[ -f "$path" ]] || fail "embedded library is missing: $path"
@@ -150,5 +148,4 @@ mv -f "$TEMP_DMG" "$DMG"
 log "Done"
 printf 'Ad-hoc DMG: %s\n' "$DMG"
 printf '%s\n' \
-    'The destination Mac must approve the app in Privacy & Security and enable' \
-    'Mac MTP under Login Items & Extensions -> File System Extensions.'
+    'The destination Mac must approve the app in Privacy & Security before it will open.'

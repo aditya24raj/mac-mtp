@@ -6,7 +6,7 @@ import Foundation
 final class LibMTPBackend: MTPBackend, @unchecked Sendable {
     // Not private: the bulk-metadata half of this class lives in
     // LibMTPBulkMetadata.swift and logs, reads, and decides through these.
-    static let logger = FSKitLog.backend
+    static let logger = MTPCoreLog.backend
     /// The parent handle to *name* when listing a storage root, or when
     /// creating something in one.
     ///

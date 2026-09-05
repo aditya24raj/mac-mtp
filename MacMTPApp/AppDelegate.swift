@@ -3,60 +3,42 @@ import SwiftUI
 
 /// Owns the process lifetime, monitoring, and every lazily-created window.
 ///
-/// USB monitoring must exist independently of a
-/// window. Keeping them here means a login launch can start with no window at
-/// all, while a manual launch or Dock click creates the ordinary app window.
+/// The app has no background mode: it starts monitoring when launched and
+/// stops when the last window closes, at which point the process quits.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let discoveryController = MTPDeviceDiscoveryController()
-    private let launchAtLoginController = LaunchAtLoginController()
-    private let fileSystemController = FileSystemController()
+    private lazy var fileBrowserController = FileBrowserController(discoveryController: discoveryController)
 
     private var mainWindow: NSWindow?
     private var diagnosticsWindow: NSWindow?
     private var acknowledgementsWindow: NSWindow?
-    private var isTerminating = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        launchAtLoginController.registerAutomaticallyIfNeeded()
         startMonitoring()
-
-        if !Self.wasLaunchedAsLoginItem {
-            showMainWindow()
-        }
+        showMainWindow()
     }
 
-    func applicationShouldHandleReopen(
-        _ sender: NSApplication,
-        hasVisibleWindows flag: Bool
-    ) -> Bool {
-        guard !flag else { return true }
-        showMainWindow()
-        return false
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
     }
 
     func applicationShouldTerminate(
         _ sender: NSApplication
     ) -> NSApplication.TerminateReply {
-        isTerminating = true
-
+        fileBrowserController.closeActiveSession()
         discoveryController.stopMonitoring()
         return .terminateNow
     }
 
     func windowWillClose(_ notification: Notification) {
-        // NSWindow posts this before its visible state changes. Check on the
-        // next run-loop turn, after the close has actually completed.
-        DispatchQueue.main.async { [weak self] in
-            self?.returnToBackgroundIfNoWindowsAreVisible()
+        // Closing the one window closes the device handle it was browsing.
+        if let window = notification.object as? NSWindow, window === mainWindow {
+            fileBrowserController.closeActiveSession()
         }
     }
 
     func showMainWindow() {
-        // LSUIElement keeps a login launch entirely out of the Dock. Once the
-        // user explicitly asks for the app, behave like an ordinary windowed
-        // application for the rest of this run.
-        NSApplication.shared.setActivationPolicy(.regular)
         let window = mainWindow ?? makeMainWindow()
         mainWindow = window
         window.makeKeyAndOrderFront(nil)
@@ -78,32 +60,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func startMonitoring() {
-        fileSystemController.onUSBReservationChanged = { [weak self] reserved in
-            self?.discoveryController.setDeviceAccessSuspended(reserved)
-        }
         discoveryController.onDevicesChanged = { [weak self] devices in
-            self?.fileSystemController.setDevices(devices)
+            self?.fileBrowserController.handleDevicesChanged(devices)
         }
         discoveryController.startMonitoring()
-        fileSystemController.setDevices(discoveryController.devices)
-        Task { await fileSystemController.refresh() }
     }
 
     private func makeMainWindow() -> NSWindow {
         let rootView = ContentView(
             discoveryController: discoveryController,
-            launchAtLoginController: launchAtLoginController,
-            fileSystemController: fileSystemController,
-            showDiagnostics: { [weak self] in self?.showDiagnostics() }
+            fileBrowserController: fileBrowserController
         )
         let hosting = NSHostingController(rootView: rootView)
-        let window = NSWindow(contentViewController: hosting)
+        let window = MainWindow(contentViewController: hosting)
         window.title = "Mac MTP"
-        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        // The Journal/Mail layout: one unified titlebar row that the sidebar
+        // runs up behind, so the traffic lights sit on the sidebar's material
+        // instead of on a separate strip above it. The toolbar itself is left
+        // for SwiftUI to install from the views' `.toolbar` content — assigning
+        // an NSToolbar here instead leaves the window with a toolbar that
+        // renders none of those items.
+        window.toolbarStyle = .unified
+        // No toolbar material and no hairline beneath it: the content runs
+        // straight up to the top of the window on both sides of the divider.
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.setContentSize(NSSize(width: 680, height: 520))
-        window.contentMinSize = NSSize(width: 680, height: 430)
+        window.setContentSize(NSSize(width: 900, height: 600))
+        window.contentMinSize = NSSize(width: 720, height: 420)
         window.center()
         window.setFrameAutosaveName("MacMTPMainWindow")
         return window
@@ -134,22 +120,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.setFrameAutosaveName("MacMTPAcknowledgementsWindow")
         return window
     }
+}
 
-    private func returnToBackgroundIfNoWindowsAreVisible() {
-        guard !isTerminating else { return }
-
-        let hasVisibleWindow = [mainWindow, diagnosticsWindow, acknowledgementsWindow]
-            .contains { $0?.isVisible == true }
-        guard !hasVisibleWindow else { return }
-
-        NSApplication.shared.setActivationPolicy(.accessory)
-    }
-
-    /// This value is only available while handling the initial open-app event.
-    private static var wasLaunchedAsLoginItem: Bool {
-        let event = NSAppleEventManager.shared().currentAppleEvent
-        return event?.eventID == kAEOpenApplication
-            && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue
-                == keyAELaunchedAsLogInItem
+/// The main window keeps a title for the Window menu but never draws one:
+/// `NavigationSplitView` sets the window's title and title visibility from its
+/// navigation title on every update, so hiding it once at creation does not
+/// stick.
+private final class MainWindow: NSWindow {
+    override var titleVisibility: NSWindow.TitleVisibility {
+        get { .hidden }
+        set { _ = newValue }
     }
 }

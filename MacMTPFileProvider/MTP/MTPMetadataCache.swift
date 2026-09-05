@@ -67,7 +67,7 @@ final class MTPMetadataCache: @unchecked Sendable {
         orderedRootIDs = rootItems.map(\.id)
         rootIDs = Set(orderedRootIDs)
 
-        let logger = FSKitLog.lifecycle
+        let logger = MTPCoreLog.metadataCache
 
         // An expired snapshot is deleted rather than merely ignored. What it
         // holds is an index of the phone's file tree, so leaving a file this
@@ -80,7 +80,7 @@ final class MTPMetadataCache: @unchecked Sendable {
             logger.info("Discarded a metadata snapshot older than its lifetime")
             storedItems = []
         } else {
-            // Timed because this runs inside the extension's initializer, on
+            // Timed because this runs inside the backend's initializer, on
             // the path to a folder's first paint: nothing can be answered until
             // it returns, which makes it the largest fixed cost in a cold open.
             let decodeStart = DispatchTime.now()

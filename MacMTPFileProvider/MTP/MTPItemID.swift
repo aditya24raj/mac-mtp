@@ -9,9 +9,10 @@ import Foundation
 /// and handle 27 was reassigned to a different folder. A cached handle can
 /// therefore resolve to the wrong object, not merely a missing one.
 ///
-/// FSKit object identity must stay stable while the volume is mounted, which
-/// handle-derived identifiers cannot promise. Handles remain in use, but only
-/// as a per-session cache resolved by walking down from the storage root.
+/// An item's identity must stay stable for as long as a browser session is
+/// open, which handle-derived identifiers cannot promise. Handles remain in
+/// use, but only as a per-session cache resolved by walking down from the
+/// storage root.
 ///
 /// The wire form is `storage:0001000a` or `path:0001000a/DCIM/Camera/IMG.jpg`,
 /// with `%` and `/` percent-escaped inside each component. The durable metadata
