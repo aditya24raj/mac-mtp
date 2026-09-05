@@ -1,22 +1,17 @@
 import AppKit
-import Combine
 import SwiftUI
 
 /// Owns the process lifetime, monitoring, and every lazily-created window.
 ///
-/// File Provider domains and USB monitoring must exist independently of a
+/// USB monitoring must exist independently of a
 /// window. Keeping them here means a login launch can start with no window at
 /// all, while a manual launch or Dock click creates the ordinary app window.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    private let domainController = DeviceDomainController()
     private let discoveryController = MTPDeviceDiscoveryController()
-    private let transferMonitor = TransferActivityMonitor()
-    private let transferWindow = TransferWindowController()
     private let launchAtLoginController = LaunchAtLoginController()
+    private let fileSystemController = FileSystemController()
 
-    private var discoveryCancellable: AnyCancellable?
-    private var startupTask: Task<Void, Never>?
     private var mainWindow: NSWindow?
     private var diagnosticsWindow: NSWindow?
     private var acknowledgementsWindow: NSWindow?
@@ -45,19 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     ) -> NSApplication.TerminateReply {
         isTerminating = true
 
-        // Disarm every source of new state before teardown, so neither a scan
-        // nor a transfer-report wake can race with domain removal.
-        discoveryCancellable = nil
         discoveryController.stopMonitoring()
-        transferMonitor.stop()
-        startupTask?.cancel()
-        startupTask = nil
-
-        Task {
-            await domainController.removeAllDomains()
-            sender.reply(toApplicationShouldTerminate: true)
-        }
-        return .terminateLater
+        return .terminateNow
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -79,10 +63,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApplication.shared.activate(ignoringOtherApps: true)
     }
 
-    func showTransfers() {
-        transferWindow.showOnRequest()
-    }
-
     func showDiagnostics() {
         let window = diagnosticsWindow ?? makeDiagnosticsWindow()
         diagnosticsWindow = window
@@ -98,36 +78,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func startMonitoring() {
-        transferMonitor.start()
-        transferWindow.attach(to: transferMonitor)
-
-        // Before monitoring, so a scan cannot refresh the dates the sweep is
-        // about to read.
-        domainController.discardExpiredData()
-
-        // Published emits its current value on subscription, preserving the
-        // old scene's initial reconciliation of cached descriptors. Every
-        // later successful scan retries reconciliation even when the device
-        // array itself did not change.
-        discoveryCancellable = discoveryController.$lastScanDate
-            .sink { [weak self] _ in
-                guard let self else { return }
-                let devices = discoveryController.devices
-                Task { await domainController.synchronizeRealDevices(devices) }
-            }
-
-        discoveryController.startMonitoring()
-        startupTask = Task { [domainController] in
-            await domainController.ensurePlaceholderDomain()
-            await domainController.removeStaleDomains()
+        fileSystemController.onUSBReservationChanged = { [weak self] reserved in
+            self?.discoveryController.setDeviceAccessSuspended(reserved)
         }
+        discoveryController.onDevicesChanged = { [weak self] devices in
+            self?.fileSystemController.setDevices(devices)
+        }
+        discoveryController.startMonitoring()
+        fileSystemController.setDevices(discoveryController.devices)
+        Task { await fileSystemController.refresh() }
     }
 
     private func makeMainWindow() -> NSWindow {
         let rootView = ContentView(
-            domainController: domainController,
             discoveryController: discoveryController,
             launchAtLoginController: launchAtLoginController,
+            fileSystemController: fileSystemController,
             showDiagnostics: { [weak self] in self?.showDiagnostics() }
         )
         let hosting = NSHostingController(rootView: rootView)
@@ -172,10 +138,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func returnToBackgroundIfNoWindowsAreVisible() {
         guard !isTerminating else { return }
 
-        // The transfer panel is intentionally excluded. It is a transient,
-        // nonactivating progress surface and does not make the app a workspace
-        // application. Only the three ordinary user-opened windows keep a Dock
-        // presence alive.
         let hasVisibleWindow = [mainWindow, diagnosticsWindow, acknowledgementsWindow]
             .contains { $0?.isVisible == true }
         guard !hasVisibleWindow else { return }

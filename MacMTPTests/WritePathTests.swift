@@ -1,6 +1,4 @@
-import FileProvider
 import Foundation
-import UniformTypeIdentifiers
 import XCTest
 
 /// The write path, exercised against the fixture device.
@@ -344,56 +342,6 @@ final class WritePathTests: XCTestCase {
 
         await XCTAssertThrowsBackendError(.deviceUnavailable("The phone is locked.")) {
             try await backend.deleteItem(MTPItemID(storageID: 1).appending("anything"))
-        }
-    }
-
-    // MARK: - Capabilities
-
-    /// Note that `allowsAddingSubItems` and `allowsWriting` are one bit, as are
-    /// `allowsContentEnumerating` and `allowsReading`: FileProvider reads the
-    /// same two bits differently depending on whether the item is a container.
-    /// So these assert the bits, and the names are only how each kind reads
-    /// them.
-    func testCapabilitiesMatchWhatMTPCanActuallyDoToEachKind() async throws {
-        let backend = FakeMTPBackend()
-
-        let root = FileProviderItem(rootDisplayName: "Pixel")
-        // Storages are hardware. Nothing may be created beside one.
-        XCTAssertFalse(root.capabilities.contains(.allowsAddingSubItems))
-        XCTAssertFalse(root.capabilities.contains(.allowsDeleting))
-
-        let storage = FileProviderItem(
-            model: try await backend.item(for: FakeMTPBackend.FixtureIDs.internalStorage)
-        )
-        XCTAssertTrue(storage.capabilities.contains(.allowsAddingSubItems))
-        XCTAssertFalse(storage.capabilities.contains(.allowsRenaming))
-        XCTAssertFalse(storage.capabilities.contains(.allowsReparenting))
-        XCTAssertFalse(storage.capabilities.contains(.allowsDeleting))
-
-        let folder = FileProviderItem(
-            model: try await backend.item(for: FakeMTPBackend.FixtureIDs.camera)
-        )
-        for capability in [
-            NSFileProviderItemCapabilities.allowsAddingSubItems,
-            .allowsRenaming,
-            .allowsReparenting,
-            .allowsDeleting,
-            .allowsContentEnumerating,
-        ] {
-            XCTAssertTrue(folder.capabilities.contains(capability))
-        }
-
-        let file = FileProviderItem(
-            model: try await backend.item(for: FakeMTPBackend.FixtureIDs.hello)
-        )
-        for capability in [
-            NSFileProviderItemCapabilities.allowsReading,
-            .allowsWriting,
-            .allowsRenaming,
-            .allowsReparenting,
-            .allowsDeleting,
-        ] {
-            XCTAssertTrue(file.capabilities.contains(capability))
         }
     }
 

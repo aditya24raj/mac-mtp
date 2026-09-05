@@ -68,7 +68,7 @@ final class FakeMTPBackendTests: XCTestCase {
         XCTAssertNil(MTPItemID(rawValue: "path:not-hex/DCIM"))
         XCTAssertNil(MTPItemID(rawValue: "path:00010001"))
         XCTAssertNil(MTPItemID(rawValue: "object:0000002a"))
-        XCTAssertNil(MTPItemID(fileProviderIdentifier: "storage:1"))
+        XCTAssertNil(MTPItemID(rawValue: "storage:1"))
     }
 
     func testRepeatedEnumerationReturnsTheSameItemsWithoutDuplicates() async throws {

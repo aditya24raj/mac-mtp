@@ -1,9 +1,8 @@
 import Foundation
 
 protocol MTPBackend: Sendable {
-    /// A nonblocking metadata lookup used by File Provider's synchronous
-    /// enumerator factory. A real device backend should serve this from its
-    /// local metadata snapshot rather than touching USB on the calling thread.
+    /// A nonblocking metadata lookup served from the local metadata snapshot
+    /// rather than touching USB on the calling thread.
     func cachedItem(for id: MTPItemID) -> MTPItem?
     func rootItems() async throws -> [MTPItem]
     func childrenPage(
@@ -21,6 +20,13 @@ protocol MTPBackend: Sendable {
         to destination: URL,
         progress: MTPTransferProgress?
     ) async throws
+    /// Reads a range directly from an MTP object without first materializing
+    /// the whole file. FSKit uses this path for ordinary vnode reads.
+    func readContents(
+        of id: MTPItemID,
+        offset: UInt64,
+        length: Int
+    ) async throws -> Data
     /// Returns an already-small preview for an item, or `nil` when the device
     /// has none. Never falls back to downloading the full object: the whole
     /// point is to keep a folder of photos off the content-transfer path.
@@ -33,8 +39,8 @@ protocol MTPBackend: Sendable {
 
     /// Sends a local file into a container as a new object.
     ///
-    /// `name` is passed separately from `source` because the file handed over
-    /// by File Provider lives under a temporary name of the system's choosing.
+    /// `name` is passed separately from `source` because callers may stage a
+    /// file under a temporary name.
     func createFile(
         named name: String,
         in parent: MTPItemID,
@@ -44,8 +50,8 @@ protocol MTPBackend: Sendable {
 
     /// Removes an object.
     ///
-    /// `recursive` is File Provider's word, and it decides what happens to a
-    /// container that is not empty: with it, everything below goes too;
+    /// `recursive` decides what happens to a container that is not empty: with
+    /// it, everything below goes too;
     /// without it, the deletion has to be refused rather than quietly widened.
     func deleteItem(_ id: MTPItemID, recursive: Bool) async throws
 
@@ -142,6 +148,14 @@ extension MTPBackend {
     }
 
     func thumbnail(for id: MTPItemID) async throws -> Data? { nil }
+
+    func readContents(
+        of id: MTPItemID,
+        offset: UInt64,
+        length: Int
+    ) async throws -> Data {
+        throw MTPBackendError.contentsUnavailable(id)
+    }
 }
 
 struct MTPItemPage: Equatable, Sendable {
@@ -150,7 +164,7 @@ struct MTPItemPage: Equatable, Sendable {
     /// Set when these items came from a folder read old enough that the backend
     /// wants it re-read. The page is served anyway — waiting on the device is
     /// the cost this avoids — and the caller owes the re-read back through the
-    /// change feed. Only ever set on the page that starts an enumeration.
+    /// refresh path. Only ever set on the page that starts an enumeration.
     let isStale: Bool
 
     init(items: [MTPItem], nextOffset: Int?, isStale: Bool = false) {

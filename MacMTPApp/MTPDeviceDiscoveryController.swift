@@ -35,6 +35,8 @@ final class MTPDeviceDiscoveryController: ObservableObject {
     /// polling would otherwise look like nothing more than a faster number.
     @Published private(set) var isWatchingUSBEvents = false
 
+    var onDevicesChanged: (([MTPDeviceDescriptor]) -> Void)?
+
     private let discovery: any MTPDeviceDiscovering
     private let hotplugMonitor = USBHotplugMonitor()
     private var wakeContinuation: AsyncStream<WakeReason>.Continuation?
@@ -46,6 +48,7 @@ final class MTPDeviceDiscoveryController: ObservableObject {
     /// Set when a wake lands while a scan is already in flight, so the result
     /// the caller is about to publish is not the stale one it started with.
     private var hasPendingRescan = false
+    private var isDeviceAccessSuspended = false
 
     private static let logger = AppLog.discovery
 
@@ -111,6 +114,7 @@ final class MTPDeviceDiscoveryController: ObservableObject {
     }
 
     func refresh() async {
+        guard !isDeviceAccessSuspended else { return }
         guard !isScanning else {
             hasPendingRescan = true
             return
@@ -123,6 +127,8 @@ final class MTPDeviceDiscoveryController: ObservableObject {
             do {
                 let discovered = try await discovery.scan()
                 devices = discovered
+                onDevicesChanged?(discovered)
+                persistReadyDevices(discovered)
                 lastScanDate = Date()
                 errorMessage = nil
                 Self.logger.info("Discovered \(discovered.count) MTP device(s)")
@@ -137,6 +143,38 @@ final class MTPDeviceDiscoveryController: ObservableObject {
         } while hasPendingRescan
 
         scheduleReconcile()
+    }
+
+    /// FSKit owns the phone's single MTP session while a mount is active.
+    /// Hotplug monitoring may continue, but discovery must not open a competing
+    /// libmtp handle until the volume has gone away.
+    func setDeviceAccessSuspended(_ suspended: Bool) {
+        guard suspended != isDeviceAccessSuspended else { return }
+        isDeviceAccessSuspended = suspended
+        if suspended {
+            reconcileTask?.cancel()
+            reconcileTask = nil
+            reconcileInterval = nil
+        } else {
+            wakeContinuation?.yield(.periodic)
+            scheduleReconcile()
+        }
+    }
+
+    private func persistReadyDevices(_ devices: [MTPDeviceDescriptor]) {
+        do {
+            let registry = try MTPDeviceRegistry.live()
+            let readyDevices = devices.filter { $0.availability == .ready }
+            if try registry.loadDevices() == readyDevices {
+                if !readyDevices.isEmpty { try registry.touchDevices() }
+            } else {
+                try registry.saveDevices(readyDevices)
+            }
+        } catch {
+            Self.logger.error(
+                "Could not persist device discovery: \(error.localizedDescription, privacy: .public)"
+            )
+        }
     }
 
     private func runWakeLoop(_ wakeStream: AsyncStream<WakeReason>) async {
@@ -170,7 +208,7 @@ final class MTPDeviceDiscoveryController: ObservableObject {
     }
 
     private func scheduleReconcile() {
-        guard isMonitoring else { return }
+        guard isMonitoring, !isDeviceAccessSuspended else { return }
         let interval = desiredReconcileInterval
         guard interval != reconcileInterval || reconcileTask == nil else { return }
 

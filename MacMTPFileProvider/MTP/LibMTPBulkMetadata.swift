@@ -216,7 +216,8 @@ extension LibMTPBackend {
                     // folder-scoped transaction, and DateModified measured 525
                     // to 581 ms against the whole read's 1229 ms on a Pixel
                     // 6a's camera folder — a 43% slower folder for a column.
-                    // Finder shows FileProviderItem's placeholder instead.
+                    // Finder can still show the item when this optional
+                    // device property is unavailable.
                 ),
                 handle: value.object_id
             )

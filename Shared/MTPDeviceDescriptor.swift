@@ -9,9 +9,6 @@ struct MTPStorageDescriptor: Codable, Hashable, Sendable {
 }
 
 struct MTPDeviceDescriptor: Codable, Hashable, Identifiable, Sendable {
-    static let domainIdentifierPrefix = "dev.mac-mtp.device.mtp-"
-    static let domainUserInfoKey = "dev.mac-mtp.device-descriptor"
-
     enum Availability: String, Codable, Hashable, Sendable {
         case ready
         case unavailable
@@ -31,49 +28,12 @@ struct MTPDeviceDescriptor: Codable, Hashable, Identifiable, Sendable {
 
     var id: String { stableID }
 
-    var domainIdentifierRawValue: String {
-        Self.domainIdentifierPrefix + stableID.removingPrefix("mtp-")
-    }
-
-    static func matches(domainIdentifierRawValue: String) -> Bool {
-        domainIdentifierRawValue.hasPrefix(domainIdentifierPrefix)
-    }
-
-    /// The `stableID` a domain identifier was built from, or `nil` if the
-    /// identifier does not belong to this provider.
-    ///
-    /// The inverse of `domainIdentifierRawValue`, and it is only an inverse
-    /// because `makeStableID` always returns an `mtp-` prefixed string: the
-    /// forward direction strips that prefix and the domain prefix puts it back.
-    /// Needed when a device has already been dropped from the registry — an
-    /// unplug saves the shortened device list before the domains are
-    /// reconciled — so the domain identifier is all that is left to name the
-    /// files that device owns.
-    static func stableID(forDomainIdentifierRawValue rawValue: String) -> String? {
-        guard matches(domainIdentifierRawValue: rawValue) else { return nil }
-        return "mtp-" + rawValue.removingPrefix(domainIdentifierPrefix)
-    }
-
     var displayName: String {
         let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedModel.isEmpty { return trimmedModel }
 
         let trimmedManufacturer = manufacturer.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmedManufacturer.isEmpty ? "MTP device" : trimmedManufacturer
-    }
-
-    /// File Provider persists this value with the domain and gives the same
-    /// domain to the extension at launch. That makes the system the bootstrap
-    /// channel instead of cross-process shared-file state.
-    var domainUserInfo: [AnyHashable: Any] {
-        get throws {
-            [Self.domainUserInfoKey: try JSONEncoder().encode(self)]
-        }
-    }
-
-    static func fromDomainUserInfo(_ userInfo: [AnyHashable: Any]?) throws -> Self? {
-        guard let data = userInfo?[domainUserInfoKey] as? Data else { return nil }
-        return try JSONDecoder().decode(Self.self, from: data)
     }
 
     static func makeStableID(
@@ -108,11 +68,5 @@ struct MTPDeviceDescriptor: Codable, Hashable, Identifiable, Sendable {
             hash &*= 0x0000_0100_0000_01b3
         }
         return String(format: "%016llx", hash)
-    }
-}
-
-private extension String {
-    func removingPrefix(_ prefix: String) -> String {
-        hasPrefix(prefix) ? String(dropFirst(prefix.count)) : self
     }
 }

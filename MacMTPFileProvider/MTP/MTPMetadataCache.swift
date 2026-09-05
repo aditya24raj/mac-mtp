@@ -2,11 +2,13 @@ import Foundation
 
 /// Durable metadata learned while browsing a device.
 ///
-/// `enumerator(for:request:)` must resolve a container identifier synchronously,
-/// so this snapshot is what keeps a folder browsable after macOS relaunches the
-/// extension. It is bounded because a large phone would otherwise grow the file
-/// without limit, and the whole file is decoded during extension initialization.
+/// The snapshot lets a fresh extension process resolve previously observed
+/// paths without rebuilding the entire device tree. It is bounded because a
+/// large phone would otherwise grow the file without limit, and the whole file
+/// is decoded during extension initialization.
 final class MTPMetadataCache: @unchecked Sendable {
+    static let defaultSnapshotLifetime: TimeInterval = 24 * 60 * 60
+
     /// The persisted shape of an item: only what its identifier cannot supply,
     /// under single-letter keys because they repeat once per item.
     /// See Docs/Measurements.md#metadata-snapshot-shape.
@@ -56,7 +58,7 @@ final class MTPMetadataCache: @unchecked Sendable {
         rootItems: [MTPItem],
         snapshotURL: URL,
         maximumItems: Int = MTPTuning.metadataSnapshotItems,
-        snapshotLifetime: TimeInterval = MTPDeviceRegistry.metadataSnapshotLifetime,
+        snapshotLifetime: TimeInterval = MTPMetadataCache.defaultSnapshotLifetime,
         now: Date = Date()
     ) {
         self.snapshotURL = snapshotURL
@@ -65,7 +67,7 @@ final class MTPMetadataCache: @unchecked Sendable {
         orderedRootIDs = rootItems.map(\.id)
         rootIDs = Set(orderedRootIDs)
 
-        let logger = ProviderLog.lifecycle
+        let logger = FSKitLog.lifecycle
 
         // An expired snapshot is deleted rather than merely ignored. What it
         // holds is an index of the phone's file tree, so leaving a file this
@@ -73,7 +75,7 @@ final class MTPMetadataCache: @unchecked Sendable {
         // keep the data without any of the benefit.
         let storedItems: [MTPItem]
         if FileManager.default.fileExists(atPath: snapshotURL.path),
-           MTPDeviceRegistry.isExpired(snapshotURL, olderThan: snapshotLifetime, now: now) {
+           Self.isExpired(snapshotURL, olderThan: snapshotLifetime, now: now) {
             try? FileManager.default.removeItem(at: snapshotURL)
             logger.info("Discarded a metadata snapshot older than its lifetime")
             storedItems = []
@@ -98,6 +100,17 @@ final class MTPMetadataCache: @unchecked Sendable {
             useCounter += 1
             useOrderByID[id] = useCounter
         }
+    }
+
+    private static func isExpired(
+        _ url: URL,
+        olderThan lifetime: TimeInterval,
+        now: Date
+    ) -> Bool {
+        guard let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey])
+            .contentModificationDate
+        else { return true }
+        return now.timeIntervalSince(modified) > lifetime
     }
 
     func item(for id: MTPItemID) -> MTPItem? {
@@ -135,7 +148,7 @@ final class MTPMetadataCache: @unchecked Sendable {
             return persistenceGeneration
         }
 
-        // A large folder can produce hundreds of File Provider pages. Rewriting
+        // A large folder can produce hundreds of metadata pages. Rewriting
         // the complete JSON snapshot after every page creates quadratic I/O and
         // blocks the interactive enumeration path. Persist the latest generation
         // after page activity has settled instead.
@@ -145,8 +158,8 @@ final class MTPMetadataCache: @unchecked Sendable {
     }
 
     /// Writes the snapshot without waiting out the debounce. Finishing a folder
-    /// is the point where losing this metadata would cost a later
-    /// `enumerator(for:)` its synchronous container lookup.
+    /// is the point where losing this metadata would cost a later process a
+    /// fresh traversal of that part of the device.
     func flush() {
         let generation = lock.withLock { persistenceGeneration }
         persistenceQueue.async { [weak self] in

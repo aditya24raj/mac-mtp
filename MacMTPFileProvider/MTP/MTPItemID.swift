@@ -9,14 +9,13 @@ import Foundation
 /// and handle 27 was reassigned to a different folder. A cached handle can
 /// therefore resolve to the wrong object, not merely a missing one.
 ///
-/// File Provider also requires item identifiers to stay stable across extension
-/// relaunches, which handle-derived identifiers cannot promise. Handles remain
-/// in use, but only as a per-session cache resolved by walking down from the
-/// storage root.
+/// FSKit object identity must stay stable while the volume is mounted, which
+/// handle-derived identifiers cannot promise. Handles remain in use, but only
+/// as a per-session cache resolved by walking down from the storage root.
 ///
 /// The wire form is `storage:0001000a` or `path:0001000a/DCIM/Camera/IMG.jpg`,
-/// with `%` and `/` percent-escaped inside each component. It is both the File
-/// Provider item identifier and how the durable snapshot stores an item.
+/// with `%` and `/` percent-escaped inside each component. The durable metadata
+/// snapshot stores the same representation.
 struct MTPItemID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
     enum Kind: String, Codable, Sendable {
         case storage
@@ -75,23 +74,10 @@ struct MTPItemID: RawRepresentable, Codable, Hashable, Sendable, CustomStringCon
         return UInt32(text, radix: 16)
     }
 
-    init?(fileProviderIdentifier: String) {
-        guard let parsed = Self(rawValue: fileProviderIdentifier),
-              parsed.rawValue == fileProviderIdentifier
-        else {
-            return nil
-        }
-        self = parsed
-    }
-
     var rawValue: String {
         let storageText = String(format: "%08x", storageID)
         guard !components.isEmpty else { return "storage:\(storageText)" }
         return "path:" + ([storageText] + components.map(Self.encode)).joined(separator: "/")
-    }
-
-    var fileProviderIdentifier: String {
-        rawValue
     }
 
     var kind: Kind {

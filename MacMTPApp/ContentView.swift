@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The window's shared geometry. Every leading icon sits on one vertical rail:
@@ -66,9 +67,9 @@ private struct SectionBox<Content: View>: View {
 }
 
 struct ContentView: View {
-    @ObservedObject var domainController: DeviceDomainController
     @ObservedObject var discoveryController: MTPDeviceDiscoveryController
     @ObservedObject var launchAtLoginController: LaunchAtLoginController
+    @ObservedObject var fileSystemController: FileSystemController
     let showDiagnostics: () -> Void
 
     var body: some View {
@@ -79,6 +80,7 @@ struct ContentView: View {
                         // The title stands apart from the sections it introduces.
                         .padding(.bottom, 8)
                     realDeviceSection
+                    extensionSection
                     startupSection
                 }
                 .padding(Metrics.windowInset)
@@ -138,15 +140,6 @@ struct ContentView: View {
                 }
             }
 
-            if let errorMessage = domainController.realDeviceErrorMessage {
-                IconRow(systemImage: "exclamationmark.triangle.fill", iconColor: .red) {
-                    Text(errorMessage)
-                        .font(.callout)
-                        .foregroundStyle(.red)
-                        .textSelection(.enabled)
-                }
-            }
-
             HStack(spacing: Metrics.iconGap) {
                 Spacer(minLength: 0)
                 if discoveryController.isScanning {
@@ -178,7 +171,7 @@ struct ContentView: View {
 
             // Prose and buttons are not icon rows, so they carry the icon
             // column's width by hand to stay flush with the text above.
-            Text("Closing the last window returns Mac MTP to the background and keeps device monitoring active. Choose Quit Mac MTP to stop monitoring and remove its Finder locations.")
+            Text("Closing the last window returns Mac MTP to the background and keeps device monitoring active. Mounted devices remain available until you unmount them in Finder or with Disk Utility.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -222,6 +215,34 @@ struct ContentView: View {
         }
     }
 
+    private var extensionSection: some View {
+        SectionBox(title: "File System Extension", systemImage: "externaldrive.badge.checkmark") {
+            IconRow(
+                systemImage: fileSystemController.extensionState.needsAttention
+                    ? "exclamationmark.triangle.fill"
+                    : "checkmark.circle.fill",
+                iconColor: fileSystemController.extensionState.needsAttention ? .orange : .green
+            ) {
+                Text(fileSystemController.extensionState.message)
+                    .font(.callout)
+                    .foregroundStyle(
+                        fileSystemController.extensionState.needsAttention
+                            ? Color.orange : Color.secondary
+                    )
+            }
+
+            HStack {
+                Button("Open File System Extension Settings") {
+                    fileSystemController.openFileSystemExtensionSettings()
+                }
+                Button("Check Again") {
+                    Task { await fileSystemController.refresh() }
+                }
+            }
+            .padding(.leading, Metrics.iconWidth + Metrics.iconGap)
+        }
+    }
+
     @ViewBuilder
     private func realDeviceRow(_ device: MTPDeviceDescriptor) -> some View {
         HStack(alignment: .top, spacing: Metrics.iconGap) {
@@ -261,20 +282,71 @@ struct ContentView: View {
                 }
 
                 if device.availability == .ready {
-                    if domainController.isRegistered(device) {
-                        Text("Available in Finder")
-                            .font(.caption)
-                            .foregroundStyle(.green)
-                    } else {
-                        Label("Preparing Finder Location…", systemImage: "arrow.triangle.2.circlepath")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+                    mountControls(for: device)
                 }
             }
             Spacer(minLength: 0)
         }
         .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
+    private func mountControls(for device: MTPDeviceDescriptor) -> some View {
+        let state = fileSystemController.mountStates[device.stableID] ?? .unmounted
+        switch state {
+        case .unmounted:
+            Text("Ready for a read-only FSKit mount")
+                .font(.caption)
+                .foregroundStyle(.green)
+            Button("Mount") {
+                fileSystemController.mount(device)
+            }
+            .controlSize(.small)
+            .disabled(
+                fileSystemController.extensionState != .enabled
+                    || discoveryController.isScanning
+            )
+
+        case .mounting:
+            HStack {
+                ProgressView().controlSize(.small)
+                Text("Mounting…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+        case .mounted:
+            Text("Mounted read-only")
+                .font(.caption)
+                .foregroundStyle(.green)
+            if let message = fileSystemController.operationErrors[device.stableID] {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
+            }
+            HStack {
+                Button("Open in Finder") { fileSystemController.openInFinder(device) }
+                Button("Unmount") { fileSystemController.unmount(device) }
+            }
+            .controlSize(.small)
+
+        case .unmounting:
+            HStack {
+                ProgressView().controlSize(.small)
+                Text("Unmounting…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+        case .failed(let message):
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(.red)
+                .textSelection(.enabled)
+            Button("Try Mount Again") { fileSystemController.mount(device) }
+                .controlSize(.small)
+        }
     }
 
     private var reportProblemButton: some View {

@@ -6,7 +6,7 @@ import Foundation
 final class LibMTPBackend: MTPBackend, @unchecked Sendable {
     // Not private: the bulk-metadata half of this class lives in
     // LibMTPBulkMetadata.swift and logs, reads, and decides through these.
-    static let logger = ProviderLog.backend
+    static let logger = FSKitLog.backend
     /// The parent handle to *name* when listing a storage root, or when
     /// creating something in one.
     ///
@@ -58,12 +58,17 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
     }
 
     func invalidate() {
+        invalidate(discardingHandle: false)
+    }
+
+    func invalidate(discardingHandle: Bool) {
         eventLock.withLock {
             eventPump?.cancel()
             eventPump = nil
             changeHandler = nil
         }
         retryPolicy.removeAll()
+        session.invalidate(discardingHandle: discardingHandle)
         // The event reader is deliberately left alone: it belongs to the
         // device handle rather than to this instance, and another instance in
         // this process may already be using it.
@@ -557,6 +562,50 @@ final class LibMTPBackend: MTPBackend, @unchecked Sendable {
         } catch {
             try? FileManager.default.removeItem(at: destination)
             throw error
+        }
+    }
+
+    func readContents(
+        of id: MTPItemID,
+        offset: UInt64,
+        length: Int
+    ) async throws -> Data {
+        let requestedItem = try await item(for: id)
+        guard requestedItem.kind == .file else {
+            throw MTPBackendError.contentsUnavailable(id)
+        }
+        guard length > 0, offset < (requestedItem.size ?? 0) else { return Data() }
+
+        let remaining = (requestedItem.size ?? 0) - offset
+        let requestedLength = UInt32(
+            min(UInt64(length), remaining, UInt64(UInt32.max))
+        )
+        let handle = try await resolveVerifiedHandle(for: id, expecting: requestedItem)
+
+        return try await session.perform { device in
+            var bytes: UnsafeMutablePointer<UInt8>?
+            var received: UInt32 = 0
+            let result = LIBMTP_GetPartialObject(
+                device,
+                handle,
+                offset,
+                requestedLength,
+                &bytes,
+                &received
+            )
+            guard result == 0, received <= requestedLength else {
+                if let bytes { LIBMTP_FreeMemory(bytes) }
+                throw MTPBackendError.operationFailed(
+                    MTPDeviceSession.errorDetail(from: device)
+                        ?? "libmtp could not read a range from \(id)."
+                )
+            }
+            guard let bytes, received > 0 else {
+                if let bytes { LIBMTP_FreeMemory(bytes) }
+                return Data()
+            }
+            defer { LIBMTP_FreeMemory(bytes) }
+            return Data(bytes: bytes, count: Int(received))
         }
     }
 

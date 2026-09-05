@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+
+label="com.example.mac-mtp.mount-helper"
+plist="/Library/LaunchDaemons/$label.plist"
+
+/bin/chmod 755 "/Library/PrivilegedHelperTools/$label"
+/usr/sbin/chown root:wheel "/Library/PrivilegedHelperTools/$label"
+/bin/chmod 644 "$plist"
+/usr/sbin/chown root:wheel "$plist"
+
+/bin/launchctl bootout "system/$label" >/dev/null 2>&1 || true
+/bin/launchctl bootstrap system "$plist"

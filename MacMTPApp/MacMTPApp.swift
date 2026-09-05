@@ -17,12 +17,6 @@ struct MacMTPApp: App {
             // the empty lifecycle-only Settings scene in the application menu.
             CommandGroup(replacing: .appSettings) { }
 
-            CommandGroup(after: .windowArrangement) {
-                Button("Transfers") {
-                    appDelegate.showTransfers()
-                }
-            }
-
             CommandGroup(after: .appInfo) {
                 Button("Collect Diagnostics…") {
                     appDelegate.showDiagnostics()

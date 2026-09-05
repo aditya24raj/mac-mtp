@@ -14,7 +14,7 @@ import Foundation
 /// comes back is the last twenty lines of it.
 enum DiagnosticsCommand {
     /// Both processes log under this prefix — `AppLog.subsystem` and
-    /// `ProviderLog.subsystem`. One predicate reaches both; see the note in
+    /// `FSKitLog.subsystem`. One predicate reaches both; see the note in
     /// `AppLog` for why they are nonetheless separate subsystems.
     ///
     /// `DiagnosticsCommandTests` holds this against both, so that renaming a

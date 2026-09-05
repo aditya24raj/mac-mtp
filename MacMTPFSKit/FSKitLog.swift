@@ -7,8 +7,8 @@ import OSLog
 /// given there. Same `dev.mac-mtp.` prefix, so one predicate can ask for both
 /// sides of a session; the last component says which process the line came
 /// from.
-enum ProviderLog {
-    static let subsystem = "dev.mac-mtp.provider"
+enum FSKitLog {
+    static let subsystem = "dev.mac-mtp.fskit"
 
     static let lifecycle = Logger(subsystem: subsystem, category: "extension")
     static let enumeration = Logger(subsystem: subsystem, category: "enumeration")

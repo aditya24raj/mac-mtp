@@ -148,7 +148,7 @@ final class MTPMetadataCacheTests: XCTestCase {
     private func makeCache(
         rootName: String = "Internal shared storage",
         maximumItems: Int = 20_000,
-        snapshotLifetime: TimeInterval = MTPDeviceRegistry.metadataSnapshotLifetime,
+        snapshotLifetime: TimeInterval = MTPMetadataCache.defaultSnapshotLifetime,
         now: Date = Date()
     ) -> MTPMetadataCache {
         MTPMetadataCache(
