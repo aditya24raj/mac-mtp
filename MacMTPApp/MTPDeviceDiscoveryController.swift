@@ -25,6 +25,11 @@ final class MTPDeviceDiscoveryController: ObservableObject {
     /// poll this class used before they existed.
     private static let fallbackPollInterval = Duration.seconds(3)
 
+    /// Presence-only polling is cheap and does not contend for MTP. It also
+    /// covers a missed hotplug callback while a mounted phone prevents normal
+    /// discovery from running.
+    private static let mountedPresencePollInterval = Duration.seconds(1)
+
     @Published private(set) var devices: [MTPDeviceDescriptor] = []
     @Published private(set) var isScanning = false
     @Published private(set) var lastScanDate: Date?
@@ -82,6 +87,9 @@ final class MTPDeviceDiscoveryController: ObservableObject {
             hotplugTask = Task { [weak self] in
                 for await event in hotplugEvents {
                     Self.logger.info("USB \(String(describing: event), privacy: .public)")
+                    if case .deviceLeft(let location) = event {
+                        self?.removeDisconnectedDevice(at: location)
+                    }
                     wakeContinuation.yield(.hotplug)
                 }
                 // A stream that ends on its own means libusb stopped
@@ -96,6 +104,24 @@ final class MTPDeviceDiscoveryController: ObservableObject {
 
         scheduleReconcile()
         wakeLoopTask = Task { [weak self] in await self?.runWakeLoop(wakeStream) }
+    }
+
+    /// Removing a mounted phone cannot wait for a discovery scan: FSKit owns
+    /// its sole MTP session, so scans are deliberately suspended until the
+    /// volume is gone. The libusb callback already identifies the physical USB
+    /// device without opening it, which is enough to publish the disconnect
+    /// immediately and let the mount controller tear the volume down.
+    private func removeDisconnectedDevice(at location: USBDeviceLocation?) {
+        guard let location else { return }
+        let remaining = devices.filter {
+            $0.vendorID != location.vendorID
+                || $0.productID != location.productID
+                || $0.deviceNumber != location.deviceNumber
+        }
+        guard remaining != devices else { return }
+        devices = remaining
+        onDevicesChanged?(remaining)
+        scheduleReconcile()
     }
 
     func stopMonitoring() {
@@ -114,7 +140,11 @@ final class MTPDeviceDiscoveryController: ObservableObject {
     }
 
     func refresh() async {
-        guard !isDeviceAccessSuspended else { return }
+        if isDeviceAccessSuspended {
+            removeDevicesNoLongerPresentOnUSB()
+            scheduleReconcile()
+            return
+        }
         guard !isScanning else {
             hasPendingRescan = true
             return
@@ -152,9 +182,7 @@ final class MTPDeviceDiscoveryController: ObservableObject {
         guard suspended != isDeviceAccessSuspended else { return }
         isDeviceAccessSuspended = suspended
         if suspended {
-            reconcileTask?.cancel()
-            reconcileTask = nil
-            reconcileInterval = nil
+            scheduleReconcile()
         } else {
             wakeContinuation?.yield(.periodic)
             scheduleReconcile()
@@ -202,13 +230,14 @@ final class MTPDeviceDiscoveryController: ObservableObject {
     /// The interval between unprompted rescans, which depends on what the last
     /// scan found rather than on a fixed cadence.
     private var desiredReconcileInterval: Duration {
+        if isDeviceAccessSuspended { return Self.mountedPresencePollInterval }
         guard isWatchingUSBEvents else { return Self.fallbackPollInterval }
         let awaitingDevice = devices.contains { $0.availability == .unavailable }
         return awaitingDevice ? Self.unavailableDeviceRetryInterval : Self.idleReconcileInterval
     }
 
     private func scheduleReconcile() {
-        guard isMonitoring, !isDeviceAccessSuspended else { return }
+        guard isMonitoring else { return }
         let interval = desiredReconcileInterval
         guard interval != reconcileInterval || reconcileTask == nil else { return }
 
@@ -224,5 +253,21 @@ final class MTPDeviceDiscoveryController: ObservableObject {
                 self?.wakeContinuation?.yield(.periodic)
             }
         }
+    }
+
+    private func removeDevicesNoLongerPresentOnUSB() {
+        guard let connected = USBDevicePresence.connectedLocations() else { return }
+        let remaining = devices.filter {
+            connected.contains(
+                USBDeviceLocation(
+                    vendorID: $0.vendorID,
+                    productID: $0.productID,
+                    deviceNumber: $0.deviceNumber
+                )
+            )
+        }
+        guard remaining != devices else { return }
+        devices = remaining
+        onDevicesChanged?(remaining)
     }
 }

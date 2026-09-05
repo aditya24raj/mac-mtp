@@ -1,9 +1,45 @@
 import CLibMTP
 import Foundation
 
+struct USBDeviceLocation: Hashable, Sendable {
+    let vendorID: UInt16
+    let productID: UInt16
+    let deviceNumber: UInt8
+}
+
+enum USBDevicePresence {
+    /// Enumerates USB identity only; it never opens an MTP session or claims an
+    /// interface, so this remains safe while FSKit owns the phone.
+    static func connectedLocations() -> Set<USBDeviceLocation>? {
+        var context: OpaquePointer?
+        guard libusb_init(&context) == 0, let context else { return nil }
+        defer { libusb_exit(context) }
+
+        var devices: UnsafeMutablePointer<OpaquePointer?>?
+        let count = libusb_get_device_list(context, &devices)
+        guard count >= 0, let devices else { return nil }
+        defer { libusb_free_device_list(devices, 1) }
+
+        var result: Set<USBDeviceLocation> = []
+        for index in 0..<Int(count) {
+            guard let device = devices[index] else { continue }
+            var descriptor = libusb_device_descriptor()
+            guard libusb_get_device_descriptor(device, &descriptor) == 0 else { continue }
+            result.insert(
+                USBDeviceLocation(
+                    vendorID: descriptor.idVendor,
+                    productID: descriptor.idProduct,
+                    deviceNumber: libusb_get_device_address(device)
+                )
+            )
+        }
+        return result
+    }
+}
+
 enum USBHotplugEvent: Sendable {
-    case deviceArrived
-    case deviceLeft
+    case deviceArrived(USBDeviceLocation?)
+    case deviceLeft(USBDeviceLocation?)
 }
 
 private let hotplugLogger = AppLog.usb
@@ -29,8 +65,25 @@ private func macmtpHotplugCallback(
 ) -> Int32 {
     guard let userData else { return 0 }
     let box = Unmanaged<HotplugCallbackBox>.fromOpaque(userData).takeUnretainedValue()
+    let location: USBDeviceLocation?
+    if let device {
+        var descriptor = libusb_device_descriptor()
+        if libusb_get_device_descriptor(device, &descriptor) == 0 {
+            location = USBDeviceLocation(
+                vendorID: descriptor.idVendor,
+                productID: descriptor.idProduct,
+                deviceNumber: libusb_get_device_address(device)
+            )
+        } else {
+            location = nil
+        }
+    } else {
+        location = nil
+    }
     box.events.yield(
-        event == LIBUSB_HOTPLUG_EVENT_DEVICE_ARRIVED ? .deviceArrived : .deviceLeft
+        event == LIBUSB_HOTPLUG_EVENT_DEVICE_ARRIVED
+            ? .deviceArrived(location)
+            : .deviceLeft(location)
     )
     return 0
 }

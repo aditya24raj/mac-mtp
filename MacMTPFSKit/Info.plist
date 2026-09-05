@@ -28,7 +28,26 @@
 			<string>o:</string>
 		</dict>
 		<key>FSMediaTypes</key>
-		<dict/>
+		<dict>
+			<!--
+			Disk Arbitration only offers block devices to FSKit modules whose
+			media declarations match the IOMedia object. The private carrier is
+			a raw, partitionless whole disk; probeResource performs the actual
+			magic-header check so unrelated raw media is still rejected.
+			-->
+			<key>MacMTPPartitionless</key>
+			<dict>
+				<key>FSMediaProperties</key>
+				<dict>
+					<key>Leaf</key>
+					<true/>
+					<key>Whole</key>
+					<true/>
+				</dict>
+				<key>FSProbeOrder</key>
+				<integer>5000</integer>
+			</dict>
+		</dict>
 		<key>FSPersonalities</key>
 		<dict>
 			<key>MacMTPPersonality</key>

@@ -83,8 +83,10 @@ provisioning.
 
 The installed helper prepares the protected mount directory and a private,
 read-only 1 MB carrier image containing the device selector. It attaches that
-image without mounting it, then invokes FSKit in the logged-in user's extension
-session—the equivalent of:
+image without mounting it, then asks Disk Arbitration to mount it in the
+logged-in user's extension session so Finder is notified and lists the phone
+under **Locations**. On macOS versions where Disk Arbitration does not yet
+probe the FSKit module, it falls back to the equivalent direct mount:
 
 ```sh
 sudo install -d -o "$USER" '/Volumes/Mac MTP - Pixel'
@@ -97,7 +99,9 @@ mount -F -t macmtp -o rdonly /dev/diskN '/Volumes/Mac MTP - Pixel'
 carrier header to select the specific discovered device. The carrier is needed
 because the macOS 26.5 `mount` frontend always constructs a block-device FSKit
 resource for its `special` argument; it doesn't construct a generic URL
-resource. Unmount from the app, Finder, Disk Utility, or:
+resource. Its partitionless media declaration lets Disk Arbitration offer the
+carrier to Mac MTP's strict header probe and publish a successful mount to
+Finder. Unmount from the app, Finder, Disk Utility, or:
 
 ```sh
 diskutil unmount '/Volumes/Mac MTP - Pixel'

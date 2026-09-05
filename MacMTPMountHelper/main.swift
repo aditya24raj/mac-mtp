@@ -8,6 +8,12 @@ private enum Constants {
     static let carrierDirectory = "/private/var/run/com.example.mac-mtp"
     static let carrierHeader = "MACMTP-CARRIER-V1\n"
     static let carrierSize: off_t = 1024 * 1024
+    /// FSKit may need a few run-loop turns to release kernel vnode and block
+    /// device references after an unmount request. Keep retries bounded so a
+    /// genuinely busy volume still reports an error promptly.
+    static let resourceBusyRetryDelays: [useconds_t] = [
+        0, 100_000, 250_000, 500_000, 1_000_000, 2_000_000,
+    ]
 }
 
 @objc private protocol PrivilegedMountHelperProtocol {
@@ -75,14 +81,35 @@ private final class MountHelper: NSObject, PrivilegedMountHelperProtocol, @unche
         // selector URL and having fskitd try to open it as a BSD disk name.
         let carrier = try attachCarrier(stableID: stableID)
         do {
-            try runAsRequestingUser(
-                "/sbin/mount",
-                arguments: ["-F", "-t", "macmtp", "-o", "rdonly", carrier.device, mountPoint]
-            )
+            try mountCarrier(carrier.device, at: mountPoint)
         } catch {
             try? run("/usr/bin/hdiutil", arguments: ["detach", carrier.device])
             try? removeCarrier(at: carrier.imagePath)
             throw error
+        }
+    }
+
+    private func mountCarrier(_ device: String, at mountPoint: String) throws {
+        do {
+            // Finder learns about volumes from Disk Arbitration. A direct
+            // mount(8) call creates a perfectly usable VFS mount, but it can
+            // be absent from Finder's Locations section until Finder happens
+            // to resolve the path itself. Let Disk Arbitration own the normal
+            // path so it publishes the volume to the rest of the system.
+            try runAsRequestingUser(
+                "/usr/sbin/diskutil",
+                arguments: ["mount", "readOnly", "-mountPoint", mountPoint, device]
+            )
+        } catch {
+            // Disk Arbitration support for FSKit shipped incrementally. Keep
+            // the targeted mount frontend as a compatibility path on systems
+            // where Disk Arbitration does not ask this module to probe the
+            // carrier. The host app subsequently nudges DA to resolve it.
+            if isMounted(at: mountPoint) { return }
+            try runAsRequestingUser(
+                "/sbin/mount",
+                arguments: ["-F", "-t", "macmtp", "-o", "rdonly", device, mountPoint]
+            )
         }
     }
 
@@ -98,10 +125,35 @@ private final class MountHelper: NSObject, PrivilegedMountHelperProtocol, @unche
             // deactivate callbacks. This filesystem is always mounted
             // read-only, so a narrowly scoped forced retry cannot discard
             // pending writes and lets FSKit run its teardown path.
-            try runAsRequestingUser("/sbin/umount", arguments: ["-f", mountPoint])
+            try retryingResourceBusy {
+                try runAsRequestingUser("/sbin/umount", arguments: ["-f", mountPoint])
+            }
         }
-        try run("/usr/bin/hdiutil", arguments: ["detach", carrierDevice])
+        do {
+            try retryingResourceBusy {
+                try run("/usr/bin/hdiutil", arguments: ["detach", carrierDevice])
+            }
+        } catch let error as HelperError where error.isResourceBusy {
+            // The filesystem is gone and the carrier is read-only. A forced
+            // detach is therefore safe if DiskImages retains its reference
+            // beyond the bounded grace period above.
+            try run("/usr/bin/hdiutil", arguments: ["detach", "-force", carrierDevice])
+        }
         try removeCarrier(at: carrierImagePath(stableID: stableID))
+    }
+
+    private func retryingResourceBusy(_ operation: () throws -> Void) throws {
+        var lastError: HelperError?
+        for delay in Constants.resourceBusyRetryDelays {
+            if delay > 0 { usleep(delay) }
+            do {
+                try operation()
+                return
+            } catch let error as HelperError where error.isResourceBusy {
+                lastError = error
+            }
+        }
+        throw lastError ?? HelperError.system("Resource busy")
     }
 
     private func attachCarrier(stableID: String) throws -> (device: String, imagePath: String) {
@@ -253,11 +305,18 @@ private final class MountHelper: NSObject, PrivilegedMountHelperProtocol, @unche
                 "The requested path is not the expected Mac MTP volume."
             )
         }
-        try verifyCarrierDevice(mountedFrom, stableID: stableID)
+        let imagePath = carrierImagePath(stableID: stableID)
+        let attachments = try runCapturing("/usr/bin/hdiutil", arguments: ["info", "-plist"])
+        guard Self.attachedWholeDisk(forImageAt: imagePath, from: attachments) == mountedFrom else {
+            throw HelperError.invalidRequest(
+                "The mounted carrier does not match this MTP device."
+            )
+        }
+        try verifyCarrierImage(imagePath, stableID: stableID)
         return mountedFrom
     }
 
-    private func verifyCarrierDevice(_ path: String, stableID: String) throws {
+    private func verifyCarrierImage(_ path: String, stableID: String) throws {
         let descriptor = open(path, O_RDONLY | O_NOFOLLOW)
         guard descriptor >= 0 else {
             throw HelperError.system(String(cString: strerror(errno)))
@@ -308,6 +367,15 @@ private final class MountHelper: NSObject, PrivilegedMountHelperProtocol, @unche
                 to: CChar.self,
                 capacity: MemoryLayout<T>.size
             ) { String(cString: $0) }
+        }
+    }
+
+    private func isMounted(at path: String) -> Bool {
+        var mountBuffer: UnsafeMutablePointer<statfs>?
+        let mountCount = getmntinfo(&mountBuffer, MNT_NOWAIT)
+        guard mountCount > 0, let mountBuffer else { return false }
+        return (0..<Int(mountCount)).contains {
+            fileSystemString(mountBuffer[$0].f_mntonname) == path
         }
     }
 

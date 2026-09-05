@@ -85,7 +85,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.fileSystemController.setDevices(devices)
         }
         discoveryController.startMonitoring()
-        fileSystemController.setDevices(discoveryController.devices)
+        // Cached descriptors make an already-mounted volume visible at launch,
+        // but only a live discovery result is proof that a phone is connected
+        // and should trigger an automatic mount.
+        fileSystemController.setDevices(discoveryController.devices, autoMount: false)
         Task { await fileSystemController.refresh() }
     }
 

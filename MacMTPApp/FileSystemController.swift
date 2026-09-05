@@ -69,6 +69,12 @@ final class FileSystemController: ObservableObject {
     private let workspace: NSWorkspace
     private let helper: PrivilegedMountHelperClient
     private var knownDevices: [String: MTPDeviceDescriptor] = [:]
+    private var connectedDeviceIDs: Set<String> = []
+    private var autoMountEligibleDeviceIDs: Set<String> = []
+    /// Records the one automatic mount attempt made for each physical
+    /// connection. A user-requested unmount therefore stays unmounted until
+    /// the cable is reconnected, while a new connection always mounts once.
+    private var autoMountAttemptedDeviceIDs: Set<String> = []
     private var cancellables: Set<AnyCancellable> = []
     private var refreshTimer: Timer?
     private var lastUSBReservation = false
@@ -100,14 +106,33 @@ final class FileSystemController: ObservableObject {
         }
     }
 
-    func setDevices(_ devices: [MTPDeviceDescriptor]) {
-        knownDevices = Dictionary(uniqueKeysWithValues: devices.map { ($0.stableID, $0) })
+    func setDevices(_ devices: [MTPDeviceDescriptor], autoMount: Bool = true) {
+        let incoming = Dictionary(uniqueKeysWithValues: devices.map { ($0.stableID, $0) })
+        let incomingIDs = Set(incoming.keys)
+        let disconnectedIDs = connectedDeviceIDs.subtracting(incomingIDs)
+
+        // Retain a disconnected descriptor until its mount has gone away: the
+        // helper needs its display name to derive and validate the mount point.
+        knownDevices.merge(incoming) { _, latest in latest }
+        connectedDeviceIDs = incomingIDs
+        if autoMount {
+            autoMountEligibleDeviceIDs.formUnion(incomingIDs)
+        }
+        autoMountEligibleDeviceIDs.subtract(disconnectedIDs)
+        autoMountAttemptedDeviceIDs.subtract(disconnectedIDs)
+
         refreshMountStates()
+        for id in disconnectedIDs {
+            guard let device = knownDevices[id] else { continue }
+            unmountIfNeeded(device)
+        }
+        if autoMount { reconcileAutomaticMounts() }
     }
 
     func refresh() async {
         await refreshExtensionState()
         refreshMountStates()
+        reconcileAutomaticMounts()
     }
 
     func mount(_ device: MTPDeviceDescriptor) {
@@ -131,6 +156,10 @@ final class FileSystemController: ObservableObject {
                     displayName: device.displayName
                 )
                 refreshMountStates()
+                // A cable can be removed while the helper is still mounting.
+                // Refresh has already started teardown in that case; do not
+                // turn the intentional absence into a mount failure.
+                guard connectedDeviceIDs.contains(device.stableID) else { return }
                 guard case .mounted(let mountURL) = mountStates[device.stableID] else {
                     throw PrivilegedMountHelperError.operationFailed(
                         "macOS did not report the new volume."
@@ -139,6 +168,7 @@ final class FileSystemController: ObservableObject {
                 nudgeDiskArbitration(for: mountURL)
             } catch {
                 refreshMountStates()
+                if !connectedDeviceIDs.contains(device.stableID) { return }
                 if case .mounted(let mountURL) = mountStates[device.stableID] {
                     // The mount landed even though its wrapper reported a
                     // late error; keep the kernel-observed truth.
@@ -153,6 +183,11 @@ final class FileSystemController: ObservableObject {
     }
 
     func unmount(_ device: MTPDeviceDescriptor) {
+        autoMountAttemptedDeviceIDs.insert(device.stableID)
+        unmountIfNeeded(device)
+    }
+
+    private func unmountIfNeeded(_ device: MTPDeviceDescriptor) {
         guard case .mounted(let url) = mountStates[device.stableID] else { return }
         mountStates[device.stableID] = .unmounting(url)
         operationErrors[device.stableID] = nil
@@ -166,7 +201,10 @@ final class FileSystemController: ObservableObject {
                 )
                 refreshMountStates()
             } catch {
-                refreshMountStates()
+                // A failed helper call must reveal whether the kernel mount is
+                // still present. Periodic refreshes preserve `.unmounting` to
+                // prevent duplicates, but this operation has now finished.
+                refreshMountStates(preservingUnmounting: false, reconcileDevices: false)
                 if case .mounted = mountStates[device.stableID] {
                     // Keep the kernel-observed truth and USB reservation.
                     operationErrors[device.stableID] = Self.friendlyMessage(for: error)
@@ -245,7 +283,10 @@ final class FileSystemController: ObservableObject {
         }
     }
 
-    private func refreshMountStates() {
+    private func refreshMountStates(
+        preservingUnmounting: Bool = true,
+        reconcileDevices: Bool = true
+    ) {
         // FileManager's mounted-volume list can briefly retain an FSKit volume
         // after umount(8) has completed. Read the kernel mount table directly
         // so an app-initiated unmount is reflected immediately and USB access
@@ -267,6 +308,13 @@ final class FileSystemController: ObservableObject {
         for device in knownDevices.values {
             let expected = Self.mountPoint(for: device).standardizedFileURL
             if let actual = mounted.first(where: { $0.standardizedFileURL == expected }) {
+                // Keep an in-flight teardown reserved until the kernel mount
+                // actually disappears. Resetting it to `.mounted` on every
+                // timer tick could launch duplicate helper operations.
+                if preservingUnmounting,
+                   case .unmounting = mountStates[device.stableID] {
+                    continue
+                }
                 mountStates[device.stableID] = .mounted(actual)
             } else {
                 switch mountStates[device.stableID] {
@@ -277,7 +325,42 @@ final class FileSystemController: ObservableObject {
                 }
             }
         }
+        if reconcileDevices { reconcileDisconnectedDevices() }
         publishUSBReservation()
+    }
+
+    private func reconcileAutomaticMounts() {
+        guard extensionState == .enabled else { return }
+        let pending = connectedDeviceIDs
+            .intersection(autoMountEligibleDeviceIDs)
+            .subtracting(autoMountAttemptedDeviceIDs)
+        for id in pending {
+            guard let device = knownDevices[id], device.availability == .ready else { continue }
+            let state = mountStates[id, default: .unmounted]
+            guard !state.reservesUSB else {
+                // A volume already present at launch satisfies auto-mount.
+                autoMountAttemptedDeviceIDs.insert(id)
+                continue
+            }
+            autoMountAttemptedDeviceIDs.insert(id)
+            mount(device)
+        }
+    }
+
+    private func reconcileDisconnectedDevices() {
+        for id in Set(knownDevices.keys).subtracting(connectedDeviceIDs) {
+            guard let device = knownDevices[id] else { continue }
+            switch mountStates[id, default: .unmounted] {
+            case .mounted:
+                unmountIfNeeded(device)
+            case .mounting, .unmounting:
+                break
+            case .unmounted, .failed:
+                knownDevices[id] = nil
+                mountStates[id] = nil
+                operationErrors[id] = nil
+            }
+        }
     }
 
     private static func fileSystemString<T>(_ value: T) -> String {
