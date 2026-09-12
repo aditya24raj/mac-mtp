@@ -11,6 +11,7 @@ Finder → MacMTPFSKit → MTPBackend → LibMTPBackend → MTPDeviceSession →
 | Area | File |
 |---|---|
 | FSKit resource lifecycle | `MacMTPFSKit/MTPFileSystem.swift` |
+| Loaded volumes, keyed by device | `MacMTPFSKit/MTPMountTable.swift` |
 | Volume operations and read-only policy | `MacMTPFSKit/MTPVolume.swift` |
 | FSKit item identity table | `MacMTPFSKit/MTPFSItem.swift` |
 | Read-only backend contract | `MacMTPCore/MTP/MTPReadOnlyBackend.swift` |
@@ -35,6 +36,8 @@ adapter itself was deleted.
   batching does not belong in this adapter.
 - A folder read that never reached every object the device reported is refused,
   not served short. See `MTPListingCoverage`.
+- One extension process serves every mounted device, so per-device state lives
+  in `MTPMountTable` rather than in a single slot.
 
 The reasoning behind backend tuning is in `Docs/Measurements.md`.
 

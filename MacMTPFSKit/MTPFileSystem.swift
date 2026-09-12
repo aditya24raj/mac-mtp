@@ -2,8 +2,10 @@
 import Foundation
 
 final class MTPFileSystem: FSUnaryFileSystem, FSUnaryFileSystemOperations, @unchecked Sendable {
-    private let lock = NSLock()
-    private var loadedVolume: MTPVolume?
+    /// Every resource this extension process loads arrives at this one object,
+    /// so a second phone is a second entry here rather than a replacement for
+    /// the first. See `MTPMountTable`.
+    private let mounts = MTPMountTable()
 
     func probeResource(
         resource: FSResource,
@@ -37,37 +39,62 @@ final class MTPFileSystem: FSUnaryFileSystem, FSUnaryFileSystemOperations, @unch
 
         Task {
             do {
-                let descriptor = try await MTPDeviceSession.connect(selector: selector)
-                let cacheRoot = FileManager.default.urls(
-                    for: .cachesDirectory,
-                    in: .userDomainMask
-                ).first ?? FileManager.default.temporaryDirectory
-                let backend = LibMTPBackend(
-                    device: descriptor,
-                    metadataSnapshotURL: cacheRoot
-                        .appendingPathComponent("MTPMetadata", isDirectory: true)
-                        .appendingPathComponent(descriptor.stableID + "-fskit-v1.json")
-                )
-                let volume = MTPVolume(
-                    descriptor: descriptor,
-                    backend: backend,
-                    presenceMonitorFactory: { descriptor, onDisconnect in
-                        MTPDevicePresenceMonitor(
-                            descriptor: descriptor,
-                            onDisconnect: onDisconnect
-                        )
-                    },
-                    onDisconnect: { [weak self] in
-                        self?.containerStatus = .notReady(status: POSIXError(.ENXIO))
-                    }
-                )
-                lock.withLock { loadedVolume = volume }
-                containerStatus = .ready
+                let volume = try await mounts.volume(for: selector, resource: resource) {
+                    try await Self.connect(
+                        selector: selector,
+                        onDisconnect: { [weak self] in self?.forget(selector) }
+                    )
+                }
+                refreshContainerStatus(whenEmpty: .ENOTCONN)
                 reply(volume, nil)
             } catch {
                 reply(nil, MTPFSError.bridge(error))
             }
         }
+    }
+
+    private static func connect(
+        selector: String,
+        onDisconnect: @escaping @Sendable () -> Void
+    ) async throws -> MTPVolume {
+        let descriptor = try await MTPDeviceSession.connect(selector: selector)
+        let cacheRoot = FileManager.default.urls(
+            for: .cachesDirectory,
+            in: .userDomainMask
+        ).first ?? FileManager.default.temporaryDirectory
+        let backend = LibMTPBackend(
+            device: descriptor,
+            metadataSnapshotURL: cacheRoot
+                .appendingPathComponent("MTPMetadata", isDirectory: true)
+                .appendingPathComponent(descriptor.stableID + "-fskit-v1.json")
+        )
+        return MTPVolume(
+            descriptor: descriptor,
+            backend: backend,
+            presenceMonitorFactory: { descriptor, onDisconnect in
+                MTPDevicePresenceMonitor(
+                    descriptor: descriptor,
+                    onDisconnect: onDisconnect
+                )
+            },
+            onDisconnect: onDisconnect
+        )
+    }
+
+    /// Drops a device whose cable went away. The volume has already invalidated
+    /// itself by the time this runs, so what is left is to stop holding it and
+    /// to reconsider the container, which the other phones still need.
+    private func forget(_ selector: String) {
+        mounts.removeVolume(for: selector)
+        refreshContainerStatus(whenEmpty: .ENXIO)
+    }
+
+    /// `containerStatus` belongs to the file system rather than to any one
+    /// volume, so it can only report the aggregate: ready while a device is
+    /// still mounted, and not ready once the last one is gone. One phone being
+    /// unplugged used to take every other mount down with it.
+    private func refreshContainerStatus(whenEmpty empty: POSIXErrorCode) {
+        containerStatus = mounts.isEmpty ? .notReady(status: POSIXError(empty)) : .ready
     }
 
     // Only recognize our tagged carrier images, never arbitrary attached disks.
@@ -97,13 +124,16 @@ final class MTPFileSystem: FSUnaryFileSystem, FSUnaryFileSystemOperations, @unch
         options: FSTaskOptions,
         replyHandler reply: @escaping @Sendable ((any Error)?) -> Void
     ) {
-        let volume = lock.withLock {
-            let volume = loadedVolume
-            loadedVolume = nil
-            return volume
-        }
+        // Identify the mount by the resource it was loaded from. Re-deriving
+        // the selector reads the carrier image, and by unload time that image
+        // can already be detached — which is exactly the moment when tearing
+        // down some other phone's volume would be hardest to notice. The
+        // re-derived selector is only a fallback for a resource this process
+        // did not load through `loadResource`.
+        let volume = mounts.removeVolume(loadedFrom: resource)
+            ?? (try? deviceSelector(for: resource)).flatMap { mounts.removeVolume(for: $0) }
         volume?.invalidate()
-        containerStatus = .notReady(status: POSIXError(.ENOTCONN))
+        refreshContainerStatus(whenEmpty: .ENOTCONN)
         reply(nil)
     }
 }

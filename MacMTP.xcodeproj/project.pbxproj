@@ -66,6 +66,7 @@
 		EF0000000000000000000002 /* MTPFileSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = R10000000000000000000002 /* MTPFileSystem.swift */; };
 		EF0000000000000000000003 /* MTPFSItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = R10000000000000000000003 /* MTPFSItem.swift */; };
 		EF0000000000000000000004 /* MTPVolume.swift in Sources */ = {isa = PBXBuildFile; fileRef = R10000000000000000000004 /* MTPVolume.swift */; };
+		EF0000000000000000000009 /* MTPMountTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = R10000000000000000000009 /* MTPMountTable.swift */; };
 		EF0000000000000000000005 /* FSKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000006 /* FSKit.framework */; };
 		EF0000000000000000000006 /* ExtensionFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000007 /* ExtensionFoundation.framework */; };
 
@@ -75,6 +76,8 @@
 		EF0000000000000000000008 /* MTPFSUtilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = R10000000000000000000008 /* MTPFSUtilities.swift */; };
 		BT0000000000000000000080 /* MTPFSUtilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = R10000000000000000000008 /* MTPFSUtilities.swift */; };
 		BT0000000000000000000081 /* MTPVolume.swift in Sources */ = {isa = PBXBuildFile; fileRef = R10000000000000000000004 /* MTPVolume.swift */; };
+		BT0000000000000000000091 /* MTPMountTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = R10000000000000000000009 /* MTPMountTable.swift */; };
+		BT0000000000000000000092 /* MTPMountLifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000090 /* MTPMountLifecycleTests.swift */; };
 		BT0000000000000000000093 /* MTPFolderCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000070 /* MTPFolderCache.swift */; };
 		BT0000000000000000000082 /* MTPFSItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = R10000000000000000000003 /* MTPFSItem.swift */; };
 		BT0000000000000000000083 /* MTPVolumeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000012 /* MTPVolumeTests.swift */; };
@@ -165,6 +168,8 @@
 		R10000000000000000000002 /* MTPFileSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPFileSystem.swift; sourceTree = "<group>"; };
 		R10000000000000000000003 /* MTPFSItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPFSItem.swift; sourceTree = "<group>"; };
 		R10000000000000000000004 /* MTPVolume.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPVolume.swift; sourceTree = "<group>"; };
+		R10000000000000000000009 /* MTPMountTable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPMountTable.swift; sourceTree = "<group>"; };
+		T10000000000000000000090 /* MTPMountLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPMountLifecycleTests.swift; sourceTree = "<group>"; };
 		R10000000000000000000005 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		R10000000000000000000006 /* MacMTPFSKit.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MacMTPFSKit.entitlements; sourceTree = "<group>"; };
 		S10000000000000000000002 /* MTPDeviceDescriptor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceDescriptor.swift; sourceTree = "<group>"; };
@@ -297,6 +302,7 @@
 				T10000000000000000000010 /* DiagnosticsCommandTests.swift */,
 				T10000000000000000000001 /* ReadOnlyBackendTests.swift */,
 				T10000000000000000000012 /* MTPVolumeTests.swift */,
+				T10000000000000000000090 /* MTPMountLifecycleTests.swift */,
 				E10000000000000000000042 /* ReadPerformanceTests.swift */,
 				T10000000000000000000003 /* MTPDeviceDescriptorTests.swift */,
 				T10000000000000000000004 /* MTPMetadataCacheTests.swift */,
@@ -356,6 +362,7 @@
 				R10000000000000000000002 /* MTPFileSystem.swift */,
 				R10000000000000000000003 /* MTPFSItem.swift */,
 				R10000000000000000000004 /* MTPVolume.swift */,
+				R10000000000000000000009 /* MTPMountTable.swift */,
 				R10000000000000000000008 /* MTPFSUtilities.swift */,
 				E10000000000000000000005 /* FSKitLog.swift */,
 				R10000000000000000000005 /* Info.plist */,
@@ -528,6 +535,7 @@
 				EF0000000000000000000002 /* MTPFileSystem.swift in Sources */,
 				EF0000000000000000000003 /* MTPFSItem.swift in Sources */,
 				EF0000000000000000000004 /* MTPVolume.swift in Sources */,
+				EF0000000000000000000009 /* MTPMountTable.swift in Sources */,
 				BE0000000000000000000005 /* FSKitLog.swift in Sources */,
 				BE0000000000000000000006 /* MTPItemID.swift in Sources */,
 				BE0000000000000000000007 /* MTPItem.swift in Sources */,
@@ -550,6 +558,8 @@
 				BS0000000000000000000012 /* MTPMountContract.swift in Sources */,
 				BT0000000000000000000080 /* MTPFSUtilities.swift in Sources */,
 				BT0000000000000000000081 /* MTPVolume.swift in Sources */,
+				BT0000000000000000000091 /* MTPMountTable.swift in Sources */,
+				BT0000000000000000000092 /* MTPMountLifecycleTests.swift in Sources */,
 				BT0000000000000000000093 /* MTPFolderCache.swift in Sources */,
 				BT0000000000000000000082 /* MTPFSItem.swift in Sources */,
 				BT0000000000000000000083 /* MTPVolumeTests.swift in Sources */,
