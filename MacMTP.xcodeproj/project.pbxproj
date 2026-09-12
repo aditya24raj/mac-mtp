@@ -75,6 +75,7 @@
 		EF0000000000000000000008 /* MTPFSUtilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = R10000000000000000000008 /* MTPFSUtilities.swift */; };
 		BT0000000000000000000080 /* MTPFSUtilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = R10000000000000000000008 /* MTPFSUtilities.swift */; };
 		BT0000000000000000000081 /* MTPVolume.swift in Sources */ = {isa = PBXBuildFile; fileRef = R10000000000000000000004 /* MTPVolume.swift */; };
+		BT0000000000000000000093 /* MTPFolderCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000070 /* MTPFolderCache.swift */; };
 		BT0000000000000000000082 /* MTPFSItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = R10000000000000000000003 /* MTPFSItem.swift */; };
 		BT0000000000000000000083 /* MTPVolumeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000012 /* MTPVolumeTests.swift */; };
 		BT0000000000000000000084 /* FSKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000006 /* FSKit.framework */; };
@@ -549,6 +550,7 @@
 				BS0000000000000000000012 /* MTPMountContract.swift in Sources */,
 				BT0000000000000000000080 /* MTPFSUtilities.swift in Sources */,
 				BT0000000000000000000081 /* MTPVolume.swift in Sources */,
+				BT0000000000000000000093 /* MTPFolderCache.swift in Sources */,
 				BT0000000000000000000082 /* MTPFSItem.swift in Sources */,
 				BT0000000000000000000083 /* MTPVolumeTests.swift in Sources */,
 				BS0000000000000000000009 /* MTPDeviceRegistry.swift in Sources */,

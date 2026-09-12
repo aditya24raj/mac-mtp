@@ -38,10 +38,47 @@ The folder size above which a bulk result may be a few objects short and still
 be trusted. Below it, re-reading the folder per object is cheap enough that
 nothing has to be assumed.
 
+## <a id="incomplete-folder-reads"></a>An unfinished folder read is refused, not served short
+
+A folder read can fail to account for objects the device reported, and what to
+do about it depends on whether the size of the omission is known.
+
+Measured on a Pixel 6a against `DCIM`, five entries, with
+`LIBMTP_Get_Filemetadata` interposed so chosen child handles never answer:
+
+- Three consecutive handles failing, which is what makes the per-object read
+  give up: the backend used to serve the folder as **empty** — nought of five
+  entries, `Camera` and its 2037 items among them — and report success. A read
+  that stopped early has no idea how many objects it never asked about, so the
+  fragment is refused with `EIO` instead. Finder shows an error and retries,
+  which is recoverable; an empty folder that reads successfully is not.
+- One handle failing every time: four of five entries are served. There is no
+  name to show for the fifth, so refusing the folder would hide the four that
+  did read in exchange for one that cannot be shown either way.
+- Two handles failing once each, which is what a deleted or half-written object
+  looks like: the retry pass recovers both and the folder is complete. One round
+  trip per failed handle is what keeps an ordinary hiccup off the screen.
+
+The distinction is `MTPListingCoverage`, and only `complete` earns a durable
+snapshot flush.
+
+## <a id="first-access-after-attach"></a>The first folder read after attaching costs several times the rest
+
+Pixel 6a, the 2037-item camera folder, read through the bulk path in a fresh
+process: 4986 ms on the first read after the cable went in, then 786 ms and
+952 ms on later runs against the same phone. Nothing in this build differs
+between those reads — the phone's own media index is cold for the first one.
+
+Worth knowing before reading a single timing as a regression, and before
+comparing any number here against a first read.
+
 ## <a id="listing-freshness-window"></a>`listingFreshnessWindow` — 60 s
 
 How long a folder read stays good enough to answer a fresh enumeration without
-owing the device a re-read.
+owing the device a re-read. Only a complete generation qualifies: a listing
+known to be missing objects is kept for the handles it did find and re-read on
+the next enumeration. Measured on the folder above, that re-read is six metadata
+requests rather than nought.
 
 Opening one folder makes Finder start several enumerations seconds apart, and
 re-reading for each cost about 800 ms per pass on a 3810-item folder — work that

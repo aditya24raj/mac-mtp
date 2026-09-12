@@ -14,7 +14,7 @@ extension LibMTPBackend {
         folderHandle: UInt32,
         handles: [UInt32],
         lane: MTPUSBScheduler.Lane
-    ) async throws -> (items: [MTPItem], handlesByName: [String: UInt32], isComplete: Bool)? {
+    ) async throws -> FolderRead? {
         guard bulkMetadata.isEnabled, handles.count >= MTPTuning.bulkFolderThreshold else {
             return nil
         }
@@ -104,17 +104,20 @@ extension LibMTPBackend {
             over \(bulk.transactions) USB transaction(s)
             """
         )
-        var items: [MTPItem] = []
-        var handlesByName: [String: UInt32] = [:]
+        var read = FolderRead()
         for entry in live {
-            items.append(entry.item)
-            handlesByName[entry.item.name] = entry.handle
+            read.items.append(entry.item)
+            read.handlesByName[entry.item.name] = entry.handle
         }
         // Accepting a result a few objects short is a separate judgement from
         // calling it a complete account of the folder: the tolerance above says
-        // this listing is good enough to show, not that everything absent from
-        // it is gone from the phone.
-        return (items, handlesByName, live.count == handles.count)
+        // this listing is worth keeping, not that everything absent from it is
+        // gone from the phone. The handles it could not place are handed back
+        // so they can be asked about one at a time, which is how a folder that
+        // was merely busy ends up whole.
+        let described = Set(live.map(\.handle))
+        read.undescribedHandles = handles.filter { !described.contains($0) }
+        return read
     }
 
     private struct BulkEntry {

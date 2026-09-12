@@ -33,6 +33,8 @@ adapter itself was deleted.
 - This phase is read-only. Every mutation callback must return `EROFS`.
 - FSKit receives complete directory enumerations. Old File Provider first-paint
   batching does not belong in this adapter.
+- A folder read that never reached every object the device reported is refused,
+  not served short. See `MTPListingCoverage`.
 
 The reasoning behind backend tuning is in `Docs/Measurements.md`.
 

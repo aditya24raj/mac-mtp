@@ -76,6 +76,68 @@ final class ReadOnlyBackendTests: XCTestCase {
         XCTAssertNotEqual(MTPVolume.verifier(for: items), MTPVolume.verifier(for: Array(items.dropLast())))
     }
 
+    func testACompleteFolderReadIsTheOnlyOneCalledComplete() {
+        let coverage = MTPListingCoverage.of(
+            undescribedCount: 0,
+            describedCount: 12,
+            reportedCount: 12,
+            attemptedEveryHandle: true
+        )
+
+        XCTAssertEqual(coverage, .complete)
+        XCTAssertTrue(coverage.isComplete)
+        XCTAssertTrue(coverage.isEnumerable)
+    }
+
+    func testObjectsNoReadCanDescribeAreServedButNeverCalledComplete() {
+        // Every handle was asked about, so the omission is known and bounded:
+        // worth showing, and not a statement that the folder holds only these.
+        let coverage = MTPListingCoverage.of(
+            undescribedCount: 2,
+            describedCount: 10,
+            reportedCount: 12,
+            attemptedEveryHandle: true
+        )
+
+        XCTAssertEqual(coverage, .undescribedObjects(2))
+        XCTAssertTrue(coverage.isEnumerable)
+        XCTAssertFalse(coverage.isComplete)
+        // Not complete is what keeps such a generation out of the durable
+        // snapshot and out of the freshness shortcut, so the next enumeration
+        // goes back to the device rather than repeating this one.
+        XCTAssertFalse(
+            MTPDirectoryListing(items: [], handlesByName: [:], coverage: coverage).isComplete
+        )
+    }
+
+    func testAnAbandonedFolderReadIsRefusedRatherThanShownAsTheFolder() {
+        let coverage = MTPListingCoverage.of(
+            undescribedCount: 1_900,
+            describedCount: 100,
+            reportedCount: 2_000,
+            attemptedEveryHandle: false
+        )
+
+        XCTAssertEqual(coverage, .abandoned(described: 100, reported: 2_000))
+        XCTAssertFalse(coverage.isEnumerable)
+        XCTAssertFalse(coverage.isComplete)
+    }
+
+    func testAReadThatStoppedEarlyIsAbandonedEvenWithNothingLeftUndescribed() {
+        // A read can stop on its last handle and have named everything it
+        // asked about. It still never asked about the rest of the folder, so
+        // its silence about them means nothing.
+        let coverage = MTPListingCoverage.of(
+            undescribedCount: 0,
+            describedCount: 3,
+            reportedCount: 900,
+            attemptedEveryHandle: false
+        )
+
+        XCTAssertEqual(coverage, .abandoned(described: 3, reported: 900))
+        XCTAssertFalse(coverage.isEnumerable)
+    }
+
     func testSemanticReadErrors() async throws {
         let backend = FakeMTPBackend()
         let missing = FakeMTPBackend.FixtureIDs.download.appending("missing.txt")

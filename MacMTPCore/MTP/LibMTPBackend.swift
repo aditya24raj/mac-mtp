@@ -46,7 +46,32 @@ final class LibMTPBackend: MTPReadOnlyBackend, @unchecked Sendable {
         // for refresh does not force USB when the cached listing is still
         // inside the freshness window.
         let snapshot = try await listing(of: itemID, refresh: true)
-        if snapshot.isComplete { cache.flush() }
+        switch snapshot.coverage {
+        case .complete:
+            // Finishing a folder is the point where losing this metadata would
+            // cost a later process a fresh traversal of that part of the
+            // device. Only a complete read earns that.
+            cache.flush()
+        case .undescribedObjects(let count):
+            Self.logger.notice(
+                "Serving \(itemID) without \(count) object(s) no metadata read could describe"
+            )
+        case .abandoned(let described, let reported):
+            Self.logger.error(
+                """
+                Refusing an abandoned listing of \(itemID): \
+                described \(described) of \(reported) reported object(s)
+                """
+            )
+        }
+        // Serving a generation that cannot account for the folder would tell
+        // FSKit it holds exactly these items, and a read that stopped early has
+        // no idea how many more there are. Reporting the failure leaves the
+        // folder retryable instead of hiding the rest of the phone's files
+        // behind a fragment that looks complete.
+        guard snapshot.coverage.isEnumerable else {
+            throw MTPBackendError.incompleteListing(itemID)
+        }
         return snapshot.items
     }
 
@@ -122,8 +147,15 @@ final class LibMTPBackend: MTPReadOnlyBackend, @unchecked Sendable {
         refresh: Bool = false,
         lane: MTPUSBScheduler.Lane = .interactive
     ) async throws -> MTPDirectoryListing {
+        // An incomplete generation never satisfies a request for fresh data:
+        // it is retained because the handles it did find stay valid for
+        // resolution, not because it can answer for the folder. Handle
+        // resolution is content with it; an enumeration asks for refresh and
+        // so goes back to the device. That costs such a folder its freshness
+        // window, which is the point — the alternative is repeating a listing
+        // already known to be missing objects for the next minute.
         if let cached = listings.listing(for: folderID),
-           !refresh || cached.age < MTPTuning.listingFreshnessWindow {
+           !refresh || (cached.isComplete && cached.age < MTPTuning.listingFreshnessWindow) {
             return cached
         }
 
@@ -175,24 +207,17 @@ final class LibMTPBackend: MTPReadOnlyBackend, @unchecked Sendable {
             "Listed \(handles.count) child handles in \(DispatchTime.millisecondsSince(listingStart)) ms"
         )
 
-        var items: [MTPItem]
-        var handlesByName: [String: UInt32] = [:]
-        // Whether this read accounted for every handle the folder reported.
-        // Only a complete read may be used to conclude that something is gone.
-        var isComplete: Bool
-
+        var read: FolderRead
         if let bulk = try await bulkListing(
             folderID: folderID,
             folderHandle: folderHandle,
             handles: handles,
             lane: lane
         ) {
-            items = bulk.items
-            handlesByName = bulk.handlesByName
-            isComplete = bulk.isComplete
+            read = bulk
         } else {
             let perItemStart = DispatchTime.now()
-            let read = try await session.perform(lane: lane) { device in
+            read = try await session.perform(lane: lane) { device in
                 Self.perObjectItems(
                     handles: handles,
                     folderID: folderID,
@@ -202,22 +227,64 @@ final class LibMTPBackend: MTPReadOnlyBackend, @unchecked Sendable {
             Self.logger.info(
                 "Read \(read.items.count) items with per-object metadata in \(DispatchTime.millisecondsSince(perItemStart)) ms"
             )
-            items = read.items
-            handlesByName = read.handlesByName
-            isComplete = read.isComplete
+        }
+        // A read that gave up part-way is not retried object by object: that is
+        // exactly the work it stopped to avoid, and a session unhealthy enough
+        // to abandon a folder will not answer a few thousand more requests.
+        if read.attemptedEveryHandle, !read.undescribedHandles.isEmpty {
+            read = try await describingAgain(read, folderID: folderID, lane: lane)
         }
 
+        var items = read.items
         items.sort(by: MTPItem.precedesInFolderListing)
         let listing = MTPDirectoryListing(
             items: items,
-            handlesByName: handlesByName,
-            isComplete: isComplete
+            handlesByName: read.handlesByName,
+            coverage: read.coverage(reportedCount: handles.count)
         )
         listings.store(listing, for: folderID)
         if !items.isEmpty {
             cache.merge(items)
         }
         return listing
+    }
+
+    /// Reads the handles a first pass could not describe once more, on their
+    /// own.
+    ///
+    /// A metadata read usually fails because the object was deleted or was
+    /// being rewritten while the folder was listed, and both of those clear up.
+    /// Retrying just the failures costs one round trip each, and it is what
+    /// keeps an ordinary hiccup from becoming a folder the user cannot open.
+    ///
+    /// Entries recovered here carry a modification date where the bulk path
+    /// deliberately leaves one out, so a folder that needed this read can hold
+    /// a few items with dates among many without. Finder shows both, and the
+    /// alternative is dropping the objects entirely.
+    private func describingAgain(
+        _ read: FolderRead,
+        folderID: MTPItemID,
+        lane: MTPUSBScheduler.Lane
+    ) async throws -> FolderRead {
+        let pending = read.undescribedHandles
+        let retry = try await session.perform(lane: lane) { device in
+            Self.perObjectItems(handles: pending, folderID: folderID, device: device)
+        }
+
+        var result = read
+        result.items.append(contentsOf: retry.items)
+        result.handlesByName.merge(retry.handlesByName) { _, retried in retried }
+        // The retry stopping early leaves only the handles it skipped
+        // undescribed, and those it already reports. The first pass still
+        // reached every handle, which is what the folder's coverage turns on.
+        result.undescribedHandles = retry.undescribedHandles
+        Self.logger.notice(
+            """
+            Re-read \(pending.count) undescribed object(s) in \(folderID); \
+            \(retry.undescribedHandles.count) still cannot be described
+            """
+        )
+        return result
     }
 
     /// The current handle for an item, discovered by listing its parent.
@@ -266,6 +333,34 @@ final class LibMTPBackend: MTPReadOnlyBackend, @unchecked Sendable {
         throw MTPBackendError.itemNotFound(id)
     }
 
+    // MARK: - Folder reads
+
+    /// One device read of a folder's children.
+    ///
+    /// Not private: the bulk path in LibMTPBulkMetadata.swift produces one of
+    /// these too, and `performListing` treats both the same afterwards.
+    struct FolderRead {
+        var items: [MTPItem] = []
+        var handlesByName: [String: UInt32] = [:]
+        /// Reported handles this read could not describe. Each one is an object
+        /// the folder claims to hold and that this listing cannot name, so a
+        /// listing served without them is a folder missing real files.
+        var undescribedHandles: [UInt32] = []
+        /// False when the read gave up before asking about every reported
+        /// handle, which is what makes the size of the omission unknown rather
+        /// than merely non-zero.
+        var attemptedEveryHandle = true
+
+        func coverage(reportedCount: Int) -> MTPListingCoverage {
+            .of(
+                undescribedCount: undescribedHandles.count,
+                describedCount: items.count,
+                reportedCount: reportedCount,
+                attemptedEveryHandle: attemptedEveryHandle
+            )
+        }
+    }
+
     // MARK: - Device reads
 
     private static func childHandles(
@@ -289,35 +384,39 @@ final class LibMTPBackend: MTPReadOnlyBackend, @unchecked Sendable {
         handles: [UInt32],
         folderID: MTPItemID,
         device: UnsafeMutablePointer<LIBMTP_mtpdevice_t>
-    ) -> (items: [MTPItem], handlesByName: [String: UInt32], isComplete: Bool) {
-        var items: [MTPItem] = []
-        var handlesByName: [String: UInt32] = [:]
+    ) -> FolderRead {
+        var read = FolderRead()
         var consecutiveFailures = 0
-        // Any handle whose metadata could not be read leaves an object this
-        // listing cannot describe. Isolated ones are skipped and the read goes
-        // on, but the result is no longer a complete account of the folder, and
-        // concluding from it that something was deleted would be guessing.
-        var readEveryHandle = true
 
-        for objectID in handles {
+        for (index, objectID) in handles.enumerated() {
             guard let file = LIBMTP_Get_Filemetadata(device, objectID) else {
                 consecutiveFailures += 1
-                readEveryHandle = false
+                read.undescribedHandles.append(objectID)
                 LIBMTP_Clear_Errorstack(device)
                 // Android can briefly return handles for objects that were
                 // deleted or are being rewritten. Skip isolated failures, but
-                // stop reading once the session itself looks unhealthy.
-                if consecutiveFailures >= 3 { break }
+                // stop reading once the session itself looks unhealthy. The
+                // handles left behind are recorded rather than forgotten: this
+                // read cannot say anything about objects it never asked for.
+                if consecutiveFailures >= 3 {
+                    read.attemptedEveryHandle = false
+                    read.undescribedHandles.append(contentsOf: handles[(index + 1)...])
+                    break
+                }
                 continue
             }
             defer { LIBMTP_destroy_file_t(file) }
             consecutiveFailures = 0
 
+            // An object whose name a file system cannot carry is not something
+            // a later read could rescue, so it is dropped rather than left
+            // pending: retrying it would cost a round trip per listing forever
+            // and still have nothing to show.
             guard let item = makeItem(from: file.pointee, in: folderID) else { continue }
-            items.append(item)
-            handlesByName[item.name] = objectID
+            read.items.append(item)
+            read.handlesByName[item.name] = objectID
         }
-        return (items, handlesByName, readEveryHandle)
+        return read
     }
 
     private static func makeItem(from file: LIBMTP_file_t, in folderID: MTPItemID) -> MTPItem? {

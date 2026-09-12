@@ -25,6 +25,10 @@ enum MTPFSError {
         case .itemNotFound: return posix(.ENOENT)
         case .notAContainer: return posix(.ENOTDIR)
         case .contentsUnavailable: return posix(.EISDIR)
+        // A folder whose objects could not all be accounted for is an I/O
+        // failure, not an empty or missing folder. Finder retries it; a
+        // truncated success would just look like the phone lost files.
+        case .incompleteListing: return posix(.EIO)
         case .deviceUnavailable: return posix(.ENXIO)
         case .operationFailed: return posix(.EIO)
         }

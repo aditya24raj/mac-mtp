@@ -26,6 +26,9 @@ enum MTPBackendError: Error, Equatable, Sendable {
     case itemNotFound(MTPItemID)
     case notAContainer(MTPItemID)
     case contentsUnavailable(MTPItemID)
+    /// A folder read could not account for the objects the folder reported, so
+    /// there is no generation that can be served as its contents.
+    case incompleteListing(MTPItemID)
     case deviceUnavailable(String)
     case operationFailed(String)
 }
@@ -39,6 +42,8 @@ extension MTPBackendError: LocalizedError {
             "MTP item \(id.rawValue) cannot contain children."
         case .contentsUnavailable(let id):
             "MTP item \(id.rawValue) has no readable contents."
+        case .incompleteListing(let id):
+            "The contents of \(id.rawValue) could not be read completely."
         case .deviceUnavailable(let detail):
             "The MTP device is unavailable. \(detail)"
         case .operationFailed(let detail):
