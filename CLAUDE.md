@@ -13,15 +13,15 @@ Finder → MacMTPFSKit → MTPBackend → LibMTPBackend → MTPDeviceSession →
 | FSKit resource lifecycle | `MacMTPFSKit/MTPFileSystem.swift` |
 | Volume operations and read-only policy | `MacMTPFSKit/MTPVolume.swift` |
 | FSKit item identity table | `MacMTPFSKit/MTPFSItem.swift` |
-| Backend contract | `MacMTPFileProvider/MTP/MTPBackend.swift` |
-| Real MTP implementation | `MacMTPFileProvider/MTP/LibMTPBackend.swift` |
-| Serialized USB session | `MacMTPFileProvider/MTP/MTPDeviceSession.swift` |
-| Directory cache | `MacMTPFileProvider/MTP/MTPFolderCache.swift` |
-| Measured constants | `MacMTPFileProvider/MTP/MTPTuning.swift` |
+| Read-only backend contract | `MacMTPCore/MTP/MTPReadOnlyBackend.swift` |
+| Real MTP implementation | `MacMTPCore/MTP/LibMTPBackend.swift` |
+| Serialized USB session | `MacMTPCore/MTP/MTPDeviceSession.swift` |
+| Directory cache | `MacMTPCore/MTP/MTPFolderCache.swift` |
+| Measured constants | `MacMTPCore/MTP/MTPTuning.swift` |
 | Device discovery UI | `MacMTPApp/MTPDeviceDiscoveryController.swift` |
 
-`MacMTPFileProvider/MTP` is a historical directory name. Its contents are the
-framework-independent MTP core; the File Provider adapter itself was deleted.
+`MacMTPCore/MTP` contains the framework-independent MTP core; the File Provider
+adapter itself was deleted.
 
 ## Invariants
 

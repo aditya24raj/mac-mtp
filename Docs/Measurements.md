@@ -10,7 +10,7 @@ reaching for it again. Unless you have a measurement that says otherwise, treat
 these values as findings rather than preferences.
 
 All figures are from a Pixel 6a over USB unless stated otherwise. `MTPTuning` in
-`MacMTPFileProvider/MTP/MTPTuning.swift` holds the values themselves.
+`MacMTPCore/MTP/MTPTuning.swift` holds the values themselves.
 
 The code is canonical for the active value. This document is canonical for the
 measurement and decision history, including values that were tried and later
@@ -258,7 +258,7 @@ out before touching `replacingOccurrences`, which bridges through NSString
 whether or not it finds anything. Without that bail-out, writing a 20,000-item
 snapshot in a debug build cost about 300 ms more.
 
-Beware when measuring this: `FirstPaintTests.testFullSnapshotDecodeIsTheFixedCostOfACodeOpen`
+Beware when measuring this: `ReadPerformanceTests.testFullSnapshotDecodeIsTheFixedCostOfACodeOpen`
 builds and *writes* its snapshot in setup, so an encode regression shows up in
 that test's wall-clock duration as though it were a decode regression.
 

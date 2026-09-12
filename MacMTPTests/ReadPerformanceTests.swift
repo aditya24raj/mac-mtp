@@ -4,7 +4,7 @@ import XCTest
 /// Covers what a folder's first paint waits on that can be measured without a
 /// phone: what the first chunk is spent on, what the single USB queue lets
 /// overtake what, and what the extension pays before it can answer at all.
-final class FirstPaintTests: XCTestCase {
+final class ReadPerformanceTests: XCTestCase {
     private let storageID: UInt32 = 0x0001_0001
 
     // MARK: - What the first chunk is spent on
@@ -116,7 +116,7 @@ final class FirstPaintTests: XCTestCase {
     /// wall-clock ceiling would be a flaky test rather than a useful one.
     func testFullSnapshotDecodeIsTheFixedCostOfACodeOpen() throws {
         let directoryURL = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("FirstPaintTests-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("ReadPerformanceTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directoryURL) }
         let snapshotURL = directoryURL.appendingPathComponent("metadata.json", isDirectory: false)

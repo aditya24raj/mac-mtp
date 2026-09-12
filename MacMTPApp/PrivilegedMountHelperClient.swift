@@ -1,24 +1,5 @@
 import Foundation
 
-enum PrivilegedMountHelperConstants {
-    static let serviceName = "com.example.mac-mtp.mount-helper"
-    static let helperRequirement = "anchor apple generic and identifier \"com.example.mac-mtp.mount-helper\" and certificate leaf[subject.OU] = \"8YM8HDJD93\""
-}
-
-@objc protocol PrivilegedMountHelperProtocol {
-    func ping(reply: @escaping @Sendable (String?) -> Void)
-    func mount(
-        stableID: String,
-        displayName: String,
-        reply: @escaping @Sendable (String?) -> Void
-    )
-    func unmount(
-        stableID: String,
-        displayName: String,
-        reply: @escaping @Sendable (String?) -> Void
-    )
-}
-
 enum PrivilegedMountHelperError: LocalizedError, Sendable {
     case unavailable(String)
     case operationFailed(String)
@@ -61,7 +42,7 @@ final class PrivilegedMountHelperClient: @unchecked Sendable {
         try await withCheckedThrowingContinuation { continuation in
             let gate = HelperReplyGate(continuation: continuation)
             let connection = NSXPCConnection(
-                machServiceName: PrivilegedMountHelperConstants.serviceName,
+                machServiceName: MTPMountContract.serviceName,
                 options: .privileged
             )
             let connectionBox = HelperConnectionBox(connection)
@@ -69,7 +50,7 @@ final class PrivilegedMountHelperClient: @unchecked Sendable {
                 with: PrivilegedMountHelperProtocol.self
             )
             connection.setCodeSigningRequirement(
-                PrivilegedMountHelperConstants.helperRequirement
+                MTPMountContract.helperRequirement
             )
             connection.interruptionHandler = {
                 gate.finish(.failure(.unavailable("The helper connection was interrupted.")))

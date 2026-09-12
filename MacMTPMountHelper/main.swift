@@ -2,12 +2,6 @@ import Darwin
 import Foundation
 
 private enum Constants {
-    static let serviceName = "com.example.mac-mtp.mount-helper"
-    static let clientRequirement = "anchor apple generic and identifier \"com.example.mac-mtp\" and certificate leaf[subject.OU] = \"8YM8HDJD93\""
-    static let stableIDPattern = #"^mtp-[0-9a-f]{16,64}$"#
-    static let carrierDirectory = "/private/var/run/com.example.mac-mtp"
-    static let carrierHeader = "MACMTP-CARRIER-V1\n"
-    static let carrierSize: off_t = 1024 * 1024
     /// FSKit may need a few run-loop turns to release kernel vnode and block
     /// device references after an unmount request. Keep retries bounded so a
     /// genuinely busy volume still reports an error promptly.
@@ -16,22 +10,8 @@ private enum Constants {
     ]
 }
 
-@objc private protocol PrivilegedMountHelperProtocol {
-    func ping(reply: @escaping @Sendable (String?) -> Void)
-    func mount(
-        stableID: String,
-        displayName: String,
-        reply: @escaping @Sendable (String?) -> Void
-    )
-    func unmount(
-        stableID: String,
-        displayName: String,
-        reply: @escaping @Sendable (String?) -> Void
-    )
-}
-
 private final class MountHelper: NSObject, PrivilegedMountHelperProtocol, @unchecked Sendable {
-    private let queue = DispatchQueue(label: "com.example.mac-mtp.mount-helper.operations")
+    private let queue = DispatchQueue(label: MTPMountContract.serviceName + ".operations")
     private let requestingUID: uid_t
     private let requestingGID: gid_t
 
@@ -183,9 +163,9 @@ private final class MountHelper: NSObject, PrivilegedMountHelperProtocol, @unche
     }
 
     private func prepareCarrierDirectory() throws {
-        try run("/bin/mkdir", arguments: ["-p", Constants.carrierDirectory])
+        try run("/bin/mkdir", arguments: ["-p", MTPMountContract.carrierDirectory])
         var info = stat()
-        guard lstat(Constants.carrierDirectory, &info) == 0,
+        guard lstat(MTPMountContract.carrierDirectory, &info) == 0,
               (info.st_mode & S_IFMT) == S_IFDIR,
               info.st_uid == 0
         else {
@@ -195,7 +175,7 @@ private final class MountHelper: NSObject, PrivilegedMountHelperProtocol, @unche
         // attach it in that user's session. Only allow directory traversal;
         // listing and mutation remain root-only.
         guard chmod(
-            Constants.carrierDirectory,
+            MTPMountContract.carrierDirectory,
             S_IRWXU | S_IXGRP | S_IXOTH
         ) == 0 else {
             throw HelperError.system(String(cString: strerror(errno)))
@@ -212,7 +192,7 @@ private final class MountHelper: NSObject, PrivilegedMountHelperProtocol, @unche
             throw HelperError.system(String(cString: strerror(errno)))
         }
 
-        let payload = Data((Constants.carrierHeader + stableID).utf8)
+        let payload = try MTPMountContract.carrierPayload(stableID: stableID)
         let wroteAll = payload.withUnsafeBytes { buffer -> Bool in
             guard var address = buffer.baseAddress else { return payload.isEmpty }
             var remaining = buffer.count
@@ -227,7 +207,7 @@ private final class MountHelper: NSObject, PrivilegedMountHelperProtocol, @unche
             }
             return true
         }
-        guard wroteAll, ftruncate(descriptor, Constants.carrierSize) == 0 else {
+        guard wroteAll, ftruncate(descriptor, MTPMountContract.carrierSize) == 0 else {
             throw HelperError.system(String(cString: strerror(errno)))
         }
     }
@@ -247,25 +227,18 @@ private final class MountHelper: NSObject, PrivilegedMountHelperProtocol, @unche
     }
 
     private func carrierImagePath(stableID: String) -> String {
-        "\(Constants.carrierDirectory)/\(stableID).img"
+        "\(MTPMountContract.carrierDirectory)/\(stableID).img"
     }
 
     private func validatedMountPoint(stableID: String, displayName: String) throws -> String {
-        guard stableID.range(of: Constants.stableIDPattern, options: .regularExpression) != nil else {
+        guard MTPMountContract.validate(stableID: stableID) else {
             throw HelperError.invalidRequest("The device identifier is invalid.")
         }
-        let safeName = displayName
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-            .unicodeScalars
-            .filter { !CharacterSet.controlCharacters.contains($0) }
-            .map(String.init)
-            .joined()
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !safeName.isEmpty, safeName.utf8.count <= 120 else {
-            throw HelperError.invalidRequest("The device name is invalid.")
+        do {
+            return try MTPMountContract.mountPoint(displayName: displayName).path
+        } catch {
+            throw HelperError.invalidRequest(error.localizedDescription)
         }
-        return "/Volumes/Mac MTP - \(safeName)"
     }
 
     private func verifyMountPointDirectory(_ path: String) throws {
@@ -328,7 +301,7 @@ private final class MountHelper: NSObject, PrivilegedMountHelperProtocol, @unche
         guard count >= 0 else {
             throw HelperError.system(String(cString: strerror(errno)))
         }
-        let expected = Data((Constants.carrierHeader + stableID).utf8)
+        let expected = try MTPMountContract.carrierPayload(stableID: stableID)
         guard count >= expected.count, Data(bytes.prefix(expected.count)) == expected else {
             throw HelperError.invalidRequest("The mounted carrier does not match this MTP device.")
         }
@@ -476,8 +449,8 @@ private final class ListenerDelegate: NSObject, NSXPCListenerDelegate {
 private enum MountHelperMain {
     static func main() {
         let delegate = ListenerDelegate()
-        let listener = NSXPCListener(machServiceName: Constants.serviceName)
-        listener.setConnectionCodeSigningRequirement(Constants.clientRequirement)
+        let listener = NSXPCListener(machServiceName: MTPMountContract.serviceName)
+        listener.setConnectionCodeSigningRequirement(MTPMountContract.clientRequirement)
         listener.delegate = delegate
         listener.activate()
         dispatchMain()

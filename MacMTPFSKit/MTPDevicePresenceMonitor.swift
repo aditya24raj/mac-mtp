@@ -7,7 +7,7 @@ import Foundation
 /// infer that its backing cable disappeared. This small, private libusb poll
 /// gives the volume that missing termination signal without opening another
 /// MTP session or claiming an interface.
-final class MTPDevicePresenceMonitor: @unchecked Sendable {
+final class MTPDevicePresenceMonitor: MTPDevicePresenceMonitoring, @unchecked Sendable {
     private let descriptor: MTPDeviceDescriptor
     private let onDisconnect: @Sendable () -> Void
     private let queue = DispatchQueue(label: "dev.mac-mtp.fskit.usb-presence")

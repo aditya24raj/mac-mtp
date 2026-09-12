@@ -132,12 +132,12 @@ Run the logic tests by replacing `build` with `test`.
 ## Project layout
 
 - `MacMTPFSKit/` contains the FSKit lifecycle, volume, and item adapters.
-- `MacMTPFileProvider/MTP/` contains the framework-independent MTP model,
-  cache, scheduler, device session, and libmtp backend. The directory name is
-  historical; no File Provider adapter remains.
+- `MacMTPCore/MTP/` contains the framework-independent MTP model,
+  cache, scheduler, device session, and libmtp backend.
 - `MacMTPApp/` contains device discovery, the host UI, login-item handling, and
   diagnostics.
-- `Shared/` contains device descriptors and app-private discovery persistence.
+- `Shared/` contains the mount/XPC contract, device descriptors, and app-private
+  discovery persistence.
 - `MacMTPTests/` contains backend and cache logic tests using the deterministic
   in-memory `FakeMTPBackend`.
 - `Native/CLibMTP/` exposes vendored libmtp APIs and the bulk-property shim.

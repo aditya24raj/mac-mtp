@@ -2,41 +2,52 @@ import Darwin
 @preconcurrency import FSKit
 import Foundation
 
+protocol MTPDevicePresenceMonitoring: AnyObject, Sendable {
+    func start()
+    func stop()
+}
+
 final class MTPVolume: FSVolume, FSVolume.Operations,
     FSVolume.OpenCloseOperations, FSVolume.ReadWriteOperations, @unchecked Sendable
 {
     private let descriptor: MTPDeviceDescriptor
-    private let backend: LibMTPBackend
+    private let backend: any MTPReadOnlyBackend
     private let itemTable = MTPFSItemTable()
     private let operationLock = NSLock()
     private var operations: [UUID: Task<Void, Never>] = [:]
     private var isInvalidated = false
-    private var presenceMonitor: MTPDevicePresenceMonitor?
+    private var presenceMonitor: (any MTPDevicePresenceMonitoring)?
 
     init(
         descriptor: MTPDeviceDescriptor,
-        backend: LibMTPBackend,
+        backend: any MTPReadOnlyBackend,
+        presenceMonitorFactory: ((
+            MTPDeviceDescriptor,
+            @escaping @Sendable () -> Void
+        ) -> any MTPDevicePresenceMonitoring)? = nil,
         onDisconnect: @escaping @Sendable () -> Void = {}
     ) {
         self.descriptor = descriptor
         self.backend = backend
         super.init(
-            volumeID: FSVolume.Identifier(uuid: MTPFileSystem.identity(for: descriptor.stableID)),
+            volumeID: FSVolume.Identifier(uuid: MTPVolumeIdentity.make(for: descriptor.stableID)),
             volumeName: FSFileName(string: descriptor.displayName)
         )
-        let monitor = MTPDevicePresenceMonitor(descriptor: descriptor) { [weak self] in
-            self?.invalidate(deviceDisconnected: true)
-            onDisconnect()
+        if let presenceMonitorFactory {
+            let monitor = presenceMonitorFactory(descriptor) { [weak self] in
+                self?.invalidate(deviceDisconnected: true)
+                onDisconnect()
+            }
+            presenceMonitor = monitor
+            monitor.start()
         }
-        presenceMonitor = monitor
-        monitor.start()
     }
 
     func invalidate() {
         invalidate(deviceDisconnected: false)
     }
 
-    private func invalidate(deviceDisconnected: Bool) {
+    func invalidate(deviceDisconnected: Bool) {
         let tasks: [Task<Void, Never>] = operationLock.withLock {
             guard !isInvalidated else { return [] }
             isInvalidated = true
@@ -47,7 +58,7 @@ final class MTPVolume: FSVolume, FSVolume.Operations,
         presenceMonitor?.stop()
         presenceMonitor = nil
         tasks.forEach { $0.cancel() }
-        backend.invalidate(discardingHandle: deviceDisconnected)
+        backend.invalidate(deviceDisconnected: deviceDisconnected)
         itemTable.removeAll()
     }
 
@@ -247,11 +258,16 @@ final class MTPVolume: FSVolume, FSVolume.Operations,
                     return
                 }
                 let prefixCount = includesDots ? 2 : 0
-                var index = Int(cookie.rawValue)
-                guard index <= prefixCount + children.count else {
+                let indexFromCookie = Int(cookie.rawValue)
+                guard let startingIndex = Self.directoryIndex(
+                    cookie: indexFromCookie,
+                    prefixCount: prefixCount,
+                    childCount: children.count
+                ) else {
                     reply(.initial, MTPFSError.posix(.EINVAL))
                     return
                 }
+                var index = startingIndex
 
                 while index < prefixCount + children.count {
                     try Task.checkCancellation()
@@ -344,18 +360,41 @@ final class MTPVolume: FSVolume, FSVolume.Operations,
         }
         submit { [self] in
             do {
-                let data = try await self.backend.readContents(
-                    of: model.id,
+                let data = try await self.readData(
+                    from: model,
                     offset: UInt64(offset),
                     length: length
                 )
-                try Task.checkCancellation()
                 _ = buffer.withUnsafeMutableBytes { destination in
                     data.copyBytes(to: destination.bindMemory(to: UInt8.self))
                 }
                 reply(data.count, nil)
             } catch {
                 reply(0, MTPFSError.bridge(error))
+            }
+        }
+    }
+
+    func readData(from item: MTPItem, offset: UInt64, length: Int) async throws -> Data {
+        guard isActive else { throw MTPFSError.posix(.ENXIO) }
+        let data = try await backend.readContents(of: item.id, offset: offset, length: length)
+        try Task.checkCancellation()
+        return data
+    }
+
+    /// Runs a read through the same tracked-operation path used by FSKit.
+    /// Kept internal so the test target can verify unplug cancellation without
+    /// manufacturing an `FSMutableFileDataBuffer`, which FSKit constructs.
+    func trackedReadData(from item: MTPItem, offset: UInt64, length: Int) async throws -> Data {
+        try await withCheckedThrowingContinuation { continuation in
+            submit { [self] in
+                do {
+                    continuation.resume(
+                        returning: try await readData(from: item, offset: offset, length: length)
+                    )
+                } catch {
+                    continuation.resume(throwing: error)
+                }
             }
         }
     }
@@ -371,19 +410,7 @@ final class MTPVolume: FSVolume, FSVolume.Operations,
 
     private func children(of directory: MTPFSItem) async throws -> [MTPItem] {
         guard let model = directory.model else { return try await backend.rootItems() }
-        var result: [MTPItem] = []
-        var offset = 0
-        repeat {
-            var page = try await backend.childrenPage(of: model.id, offset: offset, limit: 512)
-            if offset == 0, page.isStale {
-                _ = try await backend.refreshListing(of: model.id)
-                page = try await backend.childrenPage(of: model.id, offset: 0, limit: 512)
-            }
-            result.append(contentsOf: page.items)
-            guard let next = page.nextOffset else { break }
-            offset = next
-        } while true
-        return result
+        return try await backend.directorySnapshot(of: model.id)
     }
 
     private var isActive: Bool {
@@ -407,7 +434,7 @@ final class MTPVolume: FSVolume, FSVolume.Operations,
     /// A verifier follows the directory snapshot rather than the lifetime of
     /// the volume. If the phone changes the folder between packed batches,
     /// FSKit receives ESTALE and restarts instead of combining two generations.
-    private static func verifier(for items: [MTPItem]) -> FSDirectoryVerifier {
+    static func verifier(for items: [MTPItem]) -> FSDirectoryVerifier {
         var hash: UInt64 = 0xcbf29ce484222325
         for item in items {
             for byte in item.id.rawValue.utf8 {
@@ -425,6 +452,15 @@ final class MTPVolume: FSVolume, FSVolume.Operations,
             }
         }
         return FSDirectoryVerifier(rawValue: hash == 0 ? 1 : hash)
+    }
+
+    static func directoryIndex(
+        cookie: Int,
+        prefixCount: Int,
+        childCount: Int
+    ) -> Int? {
+        guard cookie >= 0, cookie <= prefixCount + childCount else { return nil }
+        return cookie
     }
 
     private func parentIdentifier(for item: MTPFSItem) -> FSItem.Identifier {

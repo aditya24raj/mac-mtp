@@ -53,18 +53,16 @@ struct MTPItem: Hashable, Sendable {
 extension MTPItem {
     /// Whether Finder will draw a row for this item.
     ///
-    /// A dot-prefixed name is hidden by Finder, and File Provider exposes no
-    /// separate hidden flag for a provider to set, so the name is the whole
-    /// test.
+    /// A dot-prefixed name is hidden by Finder, so the name is the whole test.
     var isHiddenInFinder: Bool {
         name.hasPrefix(".")
     }
 
-    /// The order a folder's children are handed to File Provider in.
+    /// The order a folder's children are handed to FSKit in.
     ///
     /// This decides nothing about how a folder looks, because Finder sorts what
     /// it displays for itself. What it decides is which items land in the first
-    /// chunk, and that is the part someone waits on — so hidden entries, which
+    /// packed batch, and that is the part someone waits on — so hidden entries, which
     /// cluster at the start of a name sort, go last.
     /// See Docs/Measurements.md#hidden-entries-sort-last.
     static func precedesInFolderListing(_ lhs: MTPItem, _ rhs: MTPItem) -> Bool {

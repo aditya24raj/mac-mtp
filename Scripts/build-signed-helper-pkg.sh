@@ -20,7 +20,6 @@ DERIVED_DATA="$ROOT/.build/helper-package"
 APP="$DERIVED_DATA/Build/Products/Release/Mac MTP.app"
 DIST="$ROOT/.build/dist"
 PKG="${1:-$DIST/MacMTP-with-helper.pkg}"
-LABEL="com.example.mac-mtp.mount-helper"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
 
 log() { printf '\n==> %s\n' "$*"; }
@@ -38,8 +37,9 @@ TEMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/macmtp-helper-package.XXXXXX")"
 STAGE="$TEMP_ROOT/stage"
 HELPER_ARM64="$TEMP_ROOT/helper-arm64"
 HELPER_X86_64="$TEMP_ROOT/helper-x86_64"
-HELPER="$STAGE/Library/PrivilegedHelperTools/$LABEL"
 COMPONENT_PLIST="$TEMP_ROOT/components.plist"
+LAUNCHD_PLIST="$TEMP_ROOT/mount-helper.plist"
+PACKAGE_SCRIPTS="$TEMP_ROOT/package-scripts"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
 # xcodebuild asks Launch Services to discover products in DerivedData. Leaving
@@ -78,6 +78,11 @@ xcodebuild \
 
 [[ -d "$APP" ]] || fail "build did not produce $APP"
 
+APP_IDENTIFIER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")"
+[[ -n "$APP_IDENTIFIER" ]] || fail "the built app has no bundle identifier"
+LABEL="$APP_IDENTIFIER.mount-helper"
+HELPER="$STAGE/Library/PrivilegedHelperTools/$LABEL"
+
 SIGNING_IDENTITY="$(codesign -dvv "$APP" 2>&1 | sed -n 's/^Authority=\(Apple Development:.*\)$/\1/p' | head -1)"
 if [[ -z "$SIGNING_IDENTITY" ]]; then
     SIGNING_IDENTITY="$(codesign -dvv "$APP" 2>&1 | sed -n 's/^Authority=\(Developer ID Application:.*\)$/\1/p' | head -1)"
@@ -99,6 +104,7 @@ for arch in arm64 x86_64; do
         -module-cache-path "$TEMP_ROOT/module-cache-$arch" \
         -target "$arch-apple-macos26.4" \
         -sdk "$SDK" \
+        "$ROOT/Shared/MTPMountContract.swift" \
         "$ROOT/MacMTPMountHelper/main.swift" \
         -o "$output"
 done
@@ -108,7 +114,13 @@ codesign --force --options runtime --timestamp=none \
 
 log "Staging app, helper, and launch daemon"
 ditto "$APP" "$STAGE/Applications/Mac MTP.app"
-cp "$ROOT/Packaging/$LABEL.plist" "$STAGE/Library/LaunchDaemons/$LABEL.plist"
+sed "s/__MACMTP_HELPER_LABEL__/$LABEL/g" \
+    "$ROOT/Packaging/mount-helper.plist.template" > "$LAUNCHD_PLIST"
+cp "$LAUNCHD_PLIST" "$STAGE/Library/LaunchDaemons/$LABEL.plist"
+mkdir -p "$PACKAGE_SCRIPTS"
+sed "s/__MACMTP_HELPER_LABEL__/$LABEL/g" \
+    "$ROOT/Packaging/Scripts/postinstall" > "$PACKAGE_SCRIPTS/postinstall"
+chmod 755 "$PACKAGE_SCRIPTS/postinstall"
 chmod 755 "$HELPER"
 chmod 644 "$STAGE/Library/LaunchDaemons/$LABEL.plist"
 # Do not turn harmless source extended attributes into AppleDouble `._` files
@@ -128,8 +140,8 @@ mkdir -p "$(dirname "$PKG")"
 package_args=(
     --root "$STAGE"
     --component-plist "$COMPONENT_PLIST"
-    --scripts "$ROOT/Packaging/Scripts"
-    --identifier "com.example.mac-mtp.installer"
+    --scripts "$PACKAGE_SCRIPTS"
+    --identifier "$APP_IDENTIFIER.installer"
     --version "0.4.0"
     --ownership recommended
 )

@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-label="com.example.mac-mtp.mount-helper"
+label="__MACMTP_HELPER_LABEL__"
 plist="/Library/LaunchDaemons/$label.plist"
 
 /bin/chmod 755 "/Library/PrivilegedHelperTools/$label"
