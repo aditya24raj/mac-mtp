@@ -37,7 +37,11 @@ final class MTPVolumeTests: XCTestCase {
 
     func testPhysicalDisconnectCancelsTrackedReadAndInvalidatesHandle() async throws {
         let backend = FakeMTPBackend()
-        backend.readDelay = .seconds(30)
+        // The fixture read parks until it is cancelled rather than sleeping, so
+        // nothing here depends on a timer outlasting the cancellation path. The
+        // read cannot finish on its own, and the handshake below puts it inside
+        // the backend before the cable is pulled.
+        backend.readBehavior = .blockUntilCancelled
         let volume = makeVolume(backend: backend)
         let item = MTPItem(
             id: FakeMTPBackend.FixtureIDs.hello,
@@ -51,13 +55,60 @@ final class MTPVolumeTests: XCTestCase {
 
         volume.invalidate(deviceDisconnected: true)
 
-        do {
-            _ = try await read.value
-            XCTFail("Expected the in-flight read to be cancelled")
-        } catch is CancellationError {
+        switch await Self.outcome(of: read) {
+        case .failed(let error):
             // Expected: the volume cancels all tracked FSKit operations.
+            XCTAssertTrue(
+                error is CancellationError,
+                "Expected the read to be cancelled, not to fail with \(error)"
+            )
+        case .succeeded:
+            XCTFail("Expected the in-flight read to be cancelled, not to return data")
+        case .unresolved:
+            XCTFail("The in-flight read was neither cancelled nor finished")
         }
         XCTAssertEqual(backend.invalidationHistory, [true])
+    }
+
+    private enum ReadOutcome {
+        case failed(any Error)
+        case succeeded
+        /// The read was still running when the bound ran out.
+        case unresolved
+    }
+
+    /// How a tracked read ended.
+    ///
+    /// Cancelling a parked read takes no measurable time, so the bound is not a
+    /// race this test is tuned to win. It is here so that a volume which stops
+    /// cancelling its tracked operations fails this test instead of hanging the
+    /// suite on a read nothing else can end.
+    private static func outcome(
+        of read: Task<Data, Error>,
+        within bound: Duration = .seconds(5)
+    ) async -> ReadOutcome {
+        let outcome = await withTaskGroup(of: ReadOutcome.self) { group in
+            group.addTask {
+                do {
+                    _ = try await read.value
+                    return .succeeded
+                } catch {
+                    return .failed(error)
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(for: bound)
+                return .unresolved
+            }
+            let first = await group.next() ?? .unresolved
+            // Awaiting a task's value ignores the waiter's own cancellation, so
+            // it is the read itself that has to be ended for the group to drain
+            // once the answer is known.
+            read.cancel()
+            group.cancelAll()
+            return first
+        }
+        return outcome
     }
 
     private func makeVolume(backend: FakeMTPBackend) -> MTPVolume {

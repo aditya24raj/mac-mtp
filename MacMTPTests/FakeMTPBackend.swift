@@ -23,7 +23,29 @@ final class FakeMTPBackend: MTPReadOnlyBackend, @unchecked Sendable {
     private var invalidations: [Bool] = []
     private var readEntryWaiters: [CheckedContinuation<Void, Never>] = []
     private var unclaimedReadEntries = 0
-    var readDelay: Duration = .zero
+    private var behavior: ReadBehavior = .immediate
+    private var blockedReads: [CheckedContinuation<Void, Error>] = []
+
+    /// What a `readContents` call does once it has entered the backend.
+    enum ReadBehavior: Sendable {
+        /// Return the fixture bytes.
+        case immediate
+        /// Never finish on its own: suspend until the read is cancelled.
+        ///
+        /// A test that interrupts an in-flight read needs the read to still be
+        /// in flight when the interruption lands, and a long sleep only makes
+        /// that likely — it also leaves a missed cancellation to be discovered
+        /// by a stalled suite. This makes the read impossible to finish any
+        /// other way, so cancelling it is the only thing that can end it.
+        case blockUntilCancelled
+    }
+
+    /// Guarded because it is set from a test while the reads it governs run on
+    /// the cooperative pool.
+    var readBehavior: ReadBehavior {
+        get { lock.withLock { behavior } }
+        set { lock.withLock { behavior = newValue } }
+    }
 
     init() {
         let hello = Data(Self.helloText.utf8)
@@ -65,7 +87,7 @@ final class FakeMTPBackend: MTPReadOnlyBackend, @unchecked Sendable {
     func readContents(of id: MTPItemID, offset: UInt64, length: Int) async throws -> Data {
         guard length >= 0 else { throw MTPBackendError.operationFailed("A negative read was requested.") }
         noteReadStarted()
-        if readDelay != .zero { try await Task.sleep(for: readDelay) }
+        if case .blockUntilCancelled = readBehavior { try await blockUntilCancelled() }
         try Task.checkCancellation()
         return try lock.withLock {
             guard let data = contents[id] else {
@@ -109,6 +131,33 @@ final class FakeMTPBackend: MTPReadOnlyBackend, @unchecked Sendable {
                 return true
             }
             if alreadyStarted { continuation.resume() }
+        }
+    }
+
+    /// Suspends the calling read until it is cancelled, and then fails it.
+    ///
+    /// Registration and cancellation both go through the lock, so the two
+    /// cannot cross: either the handler finds this read parked and fails it, or
+    /// the read sees the cancellation the handler already published and fails
+    /// itself.
+    private func blockUntilCancelled() async throws {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation {
+                (continuation: CheckedContinuation<Void, Error>) in
+                let cancelledFirst: Bool = lock.withLock {
+                    guard !Task.isCancelled else { return true }
+                    blockedReads.append(continuation)
+                    return false
+                }
+                if cancelledFirst { continuation.resume(throwing: CancellationError()) }
+            }
+        } onCancel: {
+            let parked: [CheckedContinuation<Void, Error>] = lock.withLock {
+                let parked = blockedReads
+                blockedReads.removeAll()
+                return parked
+            }
+            parked.forEach { $0.resume(throwing: CancellationError()) }
         }
     }
 
