@@ -59,8 +59,8 @@ actor LibMTPDeviceDiscovery: MTPDeviceDiscovering {
     func scan() async throws -> [MTPDeviceDescriptor] {
         let cachedDevicesByUSBKey = self.cachedDevicesByUSBKey
         let now = Date()
-        let refreshesMetadata = now.timeIntervalSince(lastMetadataRefresh ?? now)
-            >= Self.metadataRefreshInterval
+        let refreshesMetadata = lastMetadataRefresh == nil
+            || now.timeIntervalSince(lastMetadataRefresh ?? now) >= Self.metadataRefreshInterval
         if refreshesMetadata || lastMetadataRefresh == nil {
             lastMetadataRefresh = now
         }
@@ -218,6 +218,9 @@ actor LibMTPDeviceDiscovery: MTPDeviceDiscovering {
             ?? fallbackManufacturer
         let model = takeOwnedString(LIBMTP_Get_Modelname(device))
             ?? fallbackModel
+        let friendlyName = takeOwnedString(LIBMTP_Get_Friendlyname(device))
+        // This optional property may fail independently of storage readiness.
+        LIBMTP_Clear_Errorstack(device)
         let serialNumber = takeOwnedString(LIBMTP_Get_Serialnumber(device))
         let storageResult = LIBMTP_Get_Storage(device, LIBMTP_STORAGE_SORTBY_NOTSORTED)
         let storages = storageResult == 0 ? copyStorages(device.pointee.storage) : []
@@ -242,7 +245,8 @@ actor LibMTPDeviceDiscovery: MTPDeviceDiscovering {
             availability: storageIsReady ? .ready : .unavailable,
             statusDetail: storageIsReady
                 ? nil
-                : "The device opened, but its storage list could not be read. Reconnect the device and try again."
+                : "The device opened, but its storage list could not be read. Reconnect the device and try again.",
+            friendlyName: friendlyName
         )
     }
 

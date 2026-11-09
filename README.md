@@ -23,6 +23,10 @@ MTPBackend → LibMTPBackend → MTPDeviceSession
                            libmtp/libusb → Android
 ```
 
+The app and Finder volume prefer the phone's MTP friendly name when provided,
+falling back to its model, manufacturer, and finally “MTP device”. Names do not
+change the stable device identity.
+
 Each mounted device exposes its MTP storage roots at the filesystem root. MTP
 items keep path-based identities because Android responders may renumber or
 reuse object handles during a connection. Handles are session-local lookup
@@ -186,6 +190,27 @@ only the FSKit extension owns the phone's USB interface. The extension watches
 physical USB presence independently; cable removal invalidates the volume,
 cancels queued reads, and makes later callbacks fail with `ENXIO` rather than
 continuing to use a stale libmtp session.
+
+The vendored libmtp does not reset USB on macOS when closing a session or
+recovering from an open-session I/O failure. Those resets re-enumerate Android
+phones and can feed a discovery/automatic-mount loop. Instead, opening returns
+an error and releases its handle. A phone whose MTP responder is stuck may need
+an explicit cable reconnect. Logs under `dev.mac-mtp.native` distinguish
+`reason=close-session` from `reason=open-session-io` when a reset is suppressed.
+The libusb Darwin control-transfer path also rejects a missing device interface
+with `LIBUSB_ERROR_NO_DEVICE` instead of dereferencing it.
+
+Run deterministic native recovery regressions (after the build has cached the
+pinned tarballs) with:
+
+```sh
+python3 Scripts/test-native-usb-recovery.py
+```
+
+These execute the patched C recovery functions with injected transport failures
+and AddressSanitizer/UndefinedBehaviorSanitizer. Live verification still requires
+each phone: discover, mount, browse, unmount, reconnect, and check that hotplug
+events settle instead of triggering a continuous scan/mount cycle.
 
 The rationale and measurements behind backend constants remain in
 [`Docs/Measurements.md`](Docs/Measurements.md). The old File Provider phase

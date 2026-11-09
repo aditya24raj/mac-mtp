@@ -95,6 +95,16 @@ for dylib in "$LIBUSB_DYLIB" "$LIBMTP_DYLIB"; do
         done
     fi
 
+    if [[ "$dylib" == "$LIBMTP_DYLIB" ]]; then
+        for reason in close-session open-session-io; do
+            if strings "$path" | grep -F "Suppressed USB reset: reason=$reason" >/dev/null; then
+                check ok "$dylib includes the $reason reset fix"
+            else
+                check fail "$dylib lacks the $reason reset fix; rebuild native dependencies"
+            fi
+        done
+    fi
+
     if codesign --verify "$path" 2>/dev/null; then
         check ok "$dylib signature is valid"
     else
@@ -138,6 +148,12 @@ fi
 # Our LGPL disclosure. The NOTICE is generated from LIBMTP_EXTRA_EXPORTS, so if
 # that list grew and the build was never re-run, the shipped notice understates
 # what we changed.
+if [[ -n "$(find "$ROOT/$LIBUSB_PATCH_DIR" -maxdepth 1 -name '*.patch' -print -quit 2>/dev/null)" ]]; then
+    check ok "$LIBUSB_PATCH_DIR contains the Darwin control-transfer fix"
+else
+    check fail "$LIBUSB_PATCH_DIR holds no patches"
+fi
+
 notice="$VENDOR/licenses/NOTICE.txt"
 if [[ -f "$notice" ]]; then
     check ok "NOTICE.txt is present"
@@ -203,6 +219,15 @@ if [[ -n "$RELEASE_DIR" ]]; then
             done
             for patch_file in "${patches[@]}"; do
                 entry="$archive_root/patches/${patch_file##*/}"
+                if grep -Fx -- "$entry" <<<"$members" >/dev/null &&
+                    tar -xOf "$archive_path" "$entry" | cmp -s "$patch_file" -; then
+                    check ok "release source includes matching ${patch_file##*/}"
+                else
+                    check fail "release source patch is missing or differs: ${patch_file##*/}"
+                fi
+            done
+            for patch_file in "$ROOT/$LIBUSB_PATCH_DIR"/*.patch; do
+                entry="$archive_root/libusb-patches/${patch_file##*/}"
                 if grep -Fx -- "$entry" <<<"$members" >/dev/null &&
                     tar -xOf "$archive_path" "$entry" | cmp -s "$patch_file" -; then
                     check ok "release source includes matching ${patch_file##*/}"

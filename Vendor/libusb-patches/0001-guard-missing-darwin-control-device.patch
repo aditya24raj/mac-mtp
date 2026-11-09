@@ -1,0 +1,20 @@
+From: Mac MTP maintainers
+Subject: [PATCH] Reject control requests after Darwin device interface loss
+
+Match the existing NO_DEVICE checks in cancel_control_transfer and
+submit_bulk_transfer rather than dereference a null IOUSBDeviceInterface.
+
+--- a/libusb/os/darwin_usb.c
++++ b/libusb/os/darwin_usb.c
+@@ -2533,6 +2533,11 @@
+ 
+   IOReturn               kresult;
+ 
++  /* Reset/re-enumeration may have invalidated the cached IOUSB interface. */
++  if (!dpriv->device) {
++    return LIBUSB_ERROR_NO_DEVICE;
++  }
++
+   memset(&tpriv->req, 0, sizeof(tpriv->req));
+ 
+   /* IOUSBDeviceInterface expects the request in cpu endianness */

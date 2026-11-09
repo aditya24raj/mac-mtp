@@ -125,6 +125,11 @@ for arch in "${ARCHS[@]}"; do
     unpack "libusb-$LIBUSB_VERSION.tar.bz2" "libusb-$LIBUSB_VERSION"
     (
         cd "$WORK/src/libusb-$LIBUSB_VERSION"
+        for patch_file in "$ROOT/$LIBUSB_PATCH_DIR"/*.patch; do
+            patch -p1 --forward --dry-run --silent <"$patch_file" >/dev/null ||
+                fail "${patch_file##*/} does not apply to libusb $LIBUSB_VERSION"
+            patch -p1 --forward --no-backup-if-mismatch <"$patch_file"
+        done
         ./configure --host="$host" --prefix="$stage" \
             --disable-static --enable-shared \
             --disable-examples-build --disable-tests-build \

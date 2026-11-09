@@ -39,19 +39,22 @@ Both are shipped as shared libraries in Mac MTP.app/Contents/Frameworks, so you
 may replace either one with your own build and run the app against it.
 Scripts/build-native-deps.sh reproduces the binaries: it downloads the pinned
 upstream release tarballs, verifies their checksums, applies the patches in
-$LIBMTP_PATCH_DIR, and builds them for arm64 and x86_64.
+$LIBMTP_PATCH_DIR and $LIBUSB_PATCH_DIR, and builds them for arm64 and x86_64.
 
 Modification
 ------------
 
-libmtp is modified. No library code is changed, but the build adds these
-symbols to the export list in src/libmtp.sym, which upstream restricts to the
-LIBMTP_* API:
+libmtp is modified to suppress automatic USB resets on macOS during session
+close and failed session opening, log both reasons, and close failed handles.
+The build also adds these symbols to the export list in src/libmtp.sym, which
+upstream restricts to the LIBMTP_* API:
 
 $(printf -- '  %s\n' "${LIBMTP_EXTRA_EXPORTS[@]}")
 
 Mac MTP calls that entry point from Native/CLibMTP/shim.h for its depth-one
-bulk property query. libusb is unmodified.
+bulk property query. libusb is modified to reject control transfers when the
+Darwin device interface is no longer available, preventing a null dereference.
+Those changes are in $LIBUSB_PATCH_DIR.
 
 Getting the source
 ------------------
@@ -59,7 +62,7 @@ Getting the source
 Because the libmtp we ship is modified, its complete corresponding source
 travels with the app rather than being left to upstream: the pinned upstream
 release with our patches applied, the patches on their own, and one
-self-contained rebuild script. The archive also includes the unmodified libusb
+self-contained rebuild script. The archive also includes the patched libusb
 source used by that rebuild. The installer distribution includes these files:
 
   libmtp-$LIBMTP_VERSION-macmtp-src.tar.gz

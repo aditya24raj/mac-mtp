@@ -102,6 +102,8 @@ final class MTPDeviceSession: @unchecked Sendable {
             let model = takeOwnedString(LIBMTP_Get_Modelname(handle))
                 ?? copyString(raw.device_entry.product)
                 ?? "MTP device"
+            let friendlyName = takeOwnedString(LIBMTP_Get_Friendlyname(handle))
+            LIBMTP_Clear_Errorstack(handle)
             let descriptor = MTPDeviceDescriptor(
                 stableID: stableID,
                 manufacturer: manufacturer,
@@ -113,7 +115,8 @@ final class MTPDeviceSession: @unchecked Sendable {
                 deviceNumber: raw.devnum,
                 storages: storages,
                 availability: .ready,
-                statusDetail: nil
+                statusDetail: nil,
+                friendlyName: friendlyName
             )
             handlesByDeviceID[stableID] = handle
             warmStorageRoots(handle, storages: storages)

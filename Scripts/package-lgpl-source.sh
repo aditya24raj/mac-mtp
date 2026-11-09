@@ -91,6 +91,14 @@ for patch_file in "${patches[@]}"; do
     cp "$patch_file" "$STAGE/$NAME/patches/"
 done
 
+mkdir -p "$STAGE/$NAME/libusb-patches"
+for patch_file in "$ROOT/$LIBUSB_PATCH_DIR"/*.patch; do
+    log "Applying ${patch_file##*/}"
+    patch -p1 -d "$STAGE/$NAME/libusb-$LIBUSB_VERSION" --forward --no-backup-if-mismatch <"$patch_file" ||
+        fail "${patch_file##*/} does not apply to libusb $LIBUSB_VERSION"
+    cp "$patch_file" "$STAGE/$NAME/libusb-patches/"
+done
+
 for symbol in "${LIBMTP_EXTRA_EXPORTS[@]}"; do
     grep -qx "$symbol" "$SRC/src/libmtp.sym" ||
         fail "packaged source does not export $symbol; it does not match what we ship"
@@ -205,8 +213,8 @@ inside the app, provided to satisfy section 6 of the LGPL.
   libmtp-$LIBMTP_VERSION/
       the upstream release with our patches applied
   libusb-$LIBUSB_VERSION/
-      the unmodified upstream source used to build libmtp
-  patches/
+      the upstream source with our Darwin control-transfer guard applied
+  patches/ and libusb-patches/
       those patches on their own
   rebuild.sh
       a self-contained recipe for rebuilding the universal dylibs
@@ -220,7 +228,10 @@ Upstream release
 Modification
 ------------
 
-No library code is changed. The patches add these symbols to the export list in
+The libmtp patches suppress automatic USB resets on macOS during session close
+and failed session opening, log both reasons, and close failed handles. The
+libusb patch rejects control transfers when its Darwin device interface is gone.
+The libmtp patches also add these symbols to the export list in
 src/libmtp.sym, which upstream restricts to the public LIBMTP_* API:
 
 $(printf -- '  %s\n' "${LIBMTP_EXTRA_EXPORTS[@]}")
@@ -252,8 +263,9 @@ load it.
 libusb
 ------
 
-Mac MTP also includes libusb $LIBUSB_VERSION, LGPL-2.1-or-later and unmodified.
-Its complete upstream source is included in libusb-$LIBUSB_VERSION/:
+Mac MTP also includes libusb $LIBUSB_VERSION, LGPL-2.1-or-later, with the Darwin guard
+described above.
+Its complete patched source is included in libusb-$LIBUSB_VERSION/:
 
   $LIBUSB_URL
   sha256  $LIBUSB_SHA256

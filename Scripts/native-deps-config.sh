@@ -39,6 +39,7 @@ LIBMTP_EXTRA_EXPORTS=(ptp_mtp_getobjectproplist_generic)
 # than expressed as edits inside the build script -- see
 # Scripts/package-lgpl-source.sh, which ships them.
 LIBMTP_PATCH_DIR="Vendor/patches"
+LIBUSB_PATCH_DIR="Vendor/libusb-patches"
 
 DEPLOYMENT_TARGET="14.0"
 ARCHS=(arm64 x86_64)

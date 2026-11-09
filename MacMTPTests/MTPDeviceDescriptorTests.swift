@@ -62,6 +62,39 @@ final class MTPDeviceDescriptorTests: XCTestCase {
         XCTAssertEqual(descriptor.displayName, "Samsung")
     }
 
+    func testFriendlyNameTakesPrecedenceWithoutChangingModelOrIdentity() {
+        let original = makeDescriptor()
+        var named = original
+        named.friendlyName = "  My Galaxy \n"
+
+        XCTAssertEqual(named.displayName, "My Galaxy")
+        XCTAssertEqual(named.model, original.model)
+        XCTAssertEqual(named.stableID, original.stableID)
+    }
+
+    func testBlankFriendlyNameFallsBackToModel() {
+        var descriptor = makeDescriptor()
+        descriptor.friendlyName = " \n\t "
+        XCTAssertEqual(descriptor.displayName, "Pixel")
+        descriptor.friendlyName = nil
+        XCTAssertEqual(descriptor.displayName, "Pixel")
+    }
+
+    func testOldSnapshotsDecodeWithoutFriendlyNameAndNewNamesRoundTrip() throws {
+        let encoder = JSONEncoder()
+        var descriptor = makeDescriptor()
+        descriptor.friendlyName = "My Galaxy"
+        let data = try encoder.encode(descriptor)
+        XCTAssertEqual(try JSONDecoder().decode(MTPDeviceDescriptor.self, from: data), descriptor)
+
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        legacy.removeValue(forKey: "friendlyName")
+        let oldData = try JSONSerialization.data(withJSONObject: legacy)
+        let decoded = try JSONDecoder().decode(MTPDeviceDescriptor.self, from: oldData)
+        XCTAssertNil(decoded.friendlyName)
+        XCTAssertEqual(decoded.displayName, "Pixel")
+    }
+
     func testRegistryRoundTripsDevice() throws {
         let directoryURL = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)

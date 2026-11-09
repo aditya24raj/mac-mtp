@@ -25,10 +25,15 @@ struct MTPDeviceDescriptor: Codable, Hashable, Identifiable, Sendable {
     let storages: [MTPStorageDescriptor]
     let availability: Availability
     let statusDetail: String?
+    /// Optional so discovery snapshots from older versions still decode.
+    var friendlyName: String? = nil
 
     var id: String { stableID }
 
     var displayName: String {
+        if let name = friendlyName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !name.isEmpty { return name }
+
         let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedModel.isEmpty { return trimmedModel }
 

@@ -1,0 +1,80 @@
+From: Mac MTP maintainers
+Subject: [PATCH] Avoid automatic Darwin USB resets during discovery and open failures
+
+A reset on normal Android close turns each discovery scan into a disconnect/
+reconnect. An open-session I/O error also resets before close_usb submits endpoint
+GET_STATUS, which can dereference an invalid Darwin device interface. Return the
+connection failure to the caller and release without resetting on macOS. Log the
+suppressed reset reason through unified logging to distinguish both paths.
+Other platforms retain upstream reset behavior.
+
+--- a/src/libusb1-glue.c
++++ b/src/libusb1-glue.c
+@@ -41,6 +41,9 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <unistd.h>
++#ifdef __APPLE__
++#include <os/log.h>
++#endif
+ 
+ #include "ptp-pack.c"
+ 
+@@ -2108,7 +2111,18 @@
+      * on devices when engineered and often error prone.
+      * Reset may help some.
+      */
++#ifdef __APPLE__
++    /* A discovery session is not a physical unplug. Resetting here re-enumerates
++     * Android and feeds a new hotplug event back into the next discovery scan. */
++    os_log_t usb_log = os_log_create("dev.mac-mtp.native", "usb");
++    os_log_info(usb_log,
++                "Suppressed USB reset: reason=close-session vid=%{public}04x pid=%{public}04x",
++                ptp_usb->rawdevice.device_entry.vendor_id,
++                ptp_usb->rawdevice.device_entry.product_id);
++    os_release(usb_log);
++#else
+     libusb_reset_device (ptp_usb->handle);
++#endif
+   }
+   libusb_close(ptp_usb->handle);
+ }
+@@ -2307,6 +2321,22 @@
+    * have not used LIBMTP_Release_Device on exit
+    */
+   if ((ret = ptp_opensession(params, 1)) == PTP_ERROR_IO) {
++#ifdef __APPLE__
++    /* Darwin can invalidate the underlying IOUSBDeviceInterface during reset.
++     * close_usb then submits GET_STATUS through that invalid interface. Do not
++     * reset a device owned by another process or churn the hotplug monitor.
++     * No session opened: release the handle without endpoint control requests. */
++    os_log_t usb_log = os_log_create("dev.mac-mtp.native", "usb");
++    os_log_error(usb_log,
++                 "Suppressed USB reset: reason=open-session-io vid=%{public}04x pid=%{public}04x",
++                 device->device_entry.vendor_id, device->device_entry.product_id);
++    os_release(usb_log);
++    libusb_release_interface(ptp_usb->handle, ptp_usb->interface);
++    libusb_close(ptp_usb->handle);
++    libusb_free_device_list(devs, 0);
++    free(ptp_usb);
++    return LIBMTP_ERROR_CONNECTING;
++#else
+     LIBMTP_ERROR("PTP_ERROR_IO: failed to open session, trying again after resetting USB interface\n");
+     LIBMTP_ERROR("LIBMTP libusb: Attempt to reset device\n");
+     libusb_reset_device (ptp_usb->handle);
+@@ -2327,6 +2357,7 @@
+       free (ptp_usb);
+       return LIBMTP_ERROR_CONNECTING;
+     }
++#endif
+   }
+ 
+   /* Was the transaction id invalid? Try again */
+@@ -2341,6 +2372,7 @@
+ 	    "(Return code %d)\n  Try to reset the device.\n",
+ 	    ret);
+     libusb_release_interface(ptp_usb->handle, ptp_usb->interface);
++    libusb_close(ptp_usb->handle);
+     libusb_free_device_list (devs, 0);
+     free (ptp_usb);
+     return LIBMTP_ERROR_CONNECTING;
