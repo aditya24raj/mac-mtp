@@ -8,9 +8,11 @@ import SwiftUI
 /// all, while a manual launch or Dock click creates the ordinary app window.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    private let discoveryController = MTPDeviceDiscoveryController()
-    private let launchAtLoginController = LaunchAtLoginController()
-    private let fileSystemController = FileSystemController()
+    // Not private: the Settings scene in `MacMTPApp` observes these directly,
+    // since startup and extension preferences no longer live in the main window.
+    let discoveryController = MTPDeviceDiscoveryController()
+    let launchAtLoginController = LaunchAtLoginController()
+    let fileSystemController = FileSystemController()
 
     private var mainWindow: NSWindow?
     private var diagnosticsWindow: NSWindow?
@@ -98,7 +100,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func makeMainWindow() -> NSWindow {
         let rootView = ContentView(
             discoveryController: discoveryController,
-            launchAtLoginController: launchAtLoginController,
             fileSystemController: fileSystemController,
             showDiagnostics: { [weak self] in self?.showDiagnostics() }
         )
@@ -108,10 +109,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.setContentSize(NSSize(width: 680, height: 520))
-        window.contentMinSize = NSSize(width: 680, height: 430)
+        // The sidebar runs the full height of the window, so the toolbar has to
+        // span both columns rather than sit in a separate title bar.
+        window.toolbarStyle = .unified
+        window.setContentSize(NSSize(width: 760, height: 480))
+        window.contentMinSize = NSSize(width: 660, height: 420)
         window.center()
         window.setFrameAutosaveName("MacMTPMainWindow")
+
+        // SwiftUI installs the NSToolbar after this run-loop turn. Toolbar
+        // actions read better with their labels, as they do in Disk Utility.
+        DispatchQueue.main.async { [weak window] in
+            window?.toolbar?.displayMode = .iconAndLabel
+        }
         return window
     }
 
