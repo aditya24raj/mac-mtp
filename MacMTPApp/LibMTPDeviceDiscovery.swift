@@ -2,7 +2,7 @@ import CLibMTP
 import Foundation
 
 protocol MTPDeviceDiscovering: Sendable {
-    func scan() async throws -> [MTPDeviceDescriptor]
+    func scan(reserving devices: [MTPDeviceDescriptor]) async throws -> [MTPDeviceDescriptor]
 }
 
 enum MTPDiscoveryError: LocalizedError, Sendable {
@@ -17,11 +17,23 @@ enum MTPDiscoveryError: LocalizedError, Sendable {
 }
 
 actor LibMTPDeviceDiscovery: MTPDeviceDiscovering {
-    private struct USBKey: Hashable, Sendable {
+    struct USBKey: Hashable, Sendable {
         let vendorID: UInt16
         let productID: UInt16
         let busLocation: UInt32
         let deviceNumber: UInt8
+
+        init(vendorID: UInt16, productID: UInt16, busLocation: UInt32, deviceNumber: UInt8) {
+            self.vendorID = vendorID
+            self.productID = productID
+            self.busLocation = busLocation
+            self.deviceNumber = deviceNumber
+        }
+
+        init(_ device: MTPDeviceDescriptor) {
+            self.init(vendorID: device.vendorID, productID: device.productID,
+                      busLocation: device.busLocation, deviceNumber: device.deviceNumber)
+        }
     }
 
     private nonisolated static let initializeLibrary: Void = {
@@ -43,21 +55,18 @@ actor LibMTPDeviceDiscovery: MTPDeviceDiscovering {
     init(cachedDevices: [MTPDeviceDescriptor] = []) {
         cachedDevicesByUSBKey = Dictionary(
             uniqueKeysWithValues: cachedDevices.map {
-                (
-                    USBKey(
-                        vendorID: $0.vendorID,
-                        productID: $0.productID,
-                        busLocation: $0.busLocation,
-                        deviceNumber: $0.deviceNumber
-                    ),
-                    $0
-                )
+                (USBKey($0), $0)
             }
         )
     }
 
-    func scan() async throws -> [MTPDeviceDescriptor] {
-        let cachedDevicesByUSBKey = self.cachedDevicesByUSBKey
+    func scan(reserving reservedDevices: [MTPDeviceDescriptor]) async throws -> [MTPDeviceDescriptor] {
+        var cachedDevicesByUSBKey = self.cachedDevicesByUSBKey
+        let reservedKeys = Set(reservedDevices.map(USBKey.init))
+        for device in reservedDevices {
+            cachedDevicesByUSBKey[USBKey(device)] = device
+        }
+        let cache = cachedDevicesByUSBKey
         let now = Date()
         let refreshesMetadata = lastMetadataRefresh == nil
             || now.timeIntervalSince(lastMetadataRefresh ?? now) >= Self.metadataRefreshInterval
@@ -66,21 +75,14 @@ actor LibMTPDeviceDiscovery: MTPDeviceDiscovering {
         }
         let devices = try await Task.detached(priority: .utility) {
             try Self.scanSynchronously(
-                cachedDevicesByUSBKey: cachedDevicesByUSBKey,
+                cachedDevicesByUSBKey: cache,
+                reservedKeys: reservedKeys,
                 refreshesMetadata: refreshesMetadata
             )
         }.value
         self.cachedDevicesByUSBKey = Dictionary(
             uniqueKeysWithValues: devices.map {
-                (
-                    USBKey(
-                        vendorID: $0.vendorID,
-                        productID: $0.productID,
-                        busLocation: $0.busLocation,
-                        deviceNumber: $0.deviceNumber
-                    ),
-                    $0
-                )
+                (USBKey($0), $0)
             }
         )
         return devices
@@ -88,6 +90,7 @@ actor LibMTPDeviceDiscovery: MTPDeviceDiscovering {
 
     private nonisolated static func scanSynchronously(
         cachedDevicesByUSBKey: [USBKey: MTPDeviceDescriptor],
+        reservedKeys: Set<USBKey>,
         refreshesMetadata: Bool
     ) throws -> [MTPDeviceDescriptor] {
         _ = initializeLibrary
@@ -107,33 +110,51 @@ actor LibMTPDeviceDiscovery: MTPDeviceDiscovering {
         }
         defer { LIBMTP_FreeMemory(rawDevices) }
 
-        return (0..<Int(deviceCount)).map { index in
-            let rawDevice = rawDevices.advanced(by: index)
-            let raw = rawDevice.pointee
-            let key = USBKey(
-                vendorID: raw.device_entry.vendor_id,
-                productID: raw.device_entry.product_id,
-                busLocation: raw.bus_location,
-                deviceNumber: raw.devnum
-            )
-            if let cached = cachedDevicesByUSBKey[key],
-               cached.availability == .ready,
-               !cached.storages.isEmpty {
-                guard refreshesMetadata else { return cached }
-                // Opening can fail while the extension owns the MTP session, so a
-                // failed refresh must keep the known-good descriptor rather
-                // than report a phone that is still plugged in as unavailable.
-                let refreshed = descriptor(for: rawDevice)
-                return refreshed.availability == .ready && !refreshed.storages.isEmpty
-                    ? refreshed
-                    : cached
-            }
-            return descriptor(for: rawDevice)
+        let keys = (0..<Int(deviceCount)).map { index in
+            let raw = rawDevices[index]
+            return USBKey(vendorID: raw.device_entry.vendor_id,
+                          productID: raw.device_entry.product_id,
+                          busLocation: raw.bus_location, deviceNumber: raw.devnum)
         }
-        .sorted { lhs, rhs in
-            if lhs.displayName == rhs.displayName {
-                return lhs.stableID < rhs.stableID
+        let rawIndices = Dictionary(uniqueKeysWithValues: keys.enumerated().map { ($0.element, $0.offset) })
+        return resolveDevices(
+            keys: keys,
+            cachedDevicesByUSBKey: cachedDevicesByUSBKey,
+            reservedKeys: reservedKeys,
+            presentCachedDevices: cachedDevicesStillPresentOnUSB(cachedDevicesByUSBKey),
+            refreshesMetadata: refreshesMetadata
+        ) { key in
+            descriptor(for: rawDevices.advanced(by: rawIndices[key]!))
+        }
+    }
+
+    /// Keep reserved sessions untouched even when metadata is due for refresh.
+    /// A claimed device may be absent from libmtp's result while a new phone is
+    /// present, so merge USB-confirmed cached devices into every scan result.
+    static func resolveDevices(
+        keys: [USBKey],
+        cachedDevicesByUSBKey: [USBKey: MTPDeviceDescriptor],
+        reservedKeys: Set<USBKey>,
+        presentCachedDevices: [MTPDeviceDescriptor],
+        refreshesMetadata: Bool,
+        descriptorForKey: (USBKey) -> MTPDeviceDescriptor
+    ) -> [MTPDeviceDescriptor] {
+        var devices = keys.map { key in
+            if let cached = cachedDevicesByUSBKey[key] {
+                if reservedKeys.contains(key) { return cached }
+                if cached.availability == .ready, !cached.storages.isEmpty {
+                    guard refreshesMetadata else { return cached }
+                    let refreshed = descriptorForKey(key)
+                    return refreshed.availability == .ready && !refreshed.storages.isEmpty
+                        ? refreshed : cached
+                }
             }
+            return descriptorForKey(key)
+        }
+        let detected = Set(keys)
+        devices.append(contentsOf: presentCachedDevices.filter { !detected.contains(USBKey($0)) })
+        return devices.sorted { lhs, rhs in
+            if lhs.displayName == rhs.displayName { return lhs.stableID < rhs.stableID }
             return lhs.displayName.localizedStandardCompare(rhs.displayName) == .orderedAscending
         }
     }
@@ -144,12 +165,14 @@ actor LibMTPDeviceDiscovery: MTPDeviceDiscovering {
     private nonisolated static func cachedDevicesStillPresentOnUSB(
         _ cachedDevicesByUSBKey: [USBKey: MTPDeviceDescriptor]
     ) -> [MTPDeviceDescriptor] {
-        guard libusb_init(nil) == 0 else { return [] }
+        // A failed presence query is not evidence that every phone detached.
+        let cached = cachedDevicesByUSBKey.values.sorted { $0.stableID < $1.stableID }
+        guard libusb_init(nil) == 0 else { return cached }
         defer { libusb_exit(nil) }
 
         var usbDevices: UnsafeMutablePointer<OpaquePointer?>?
         let count = libusb_get_device_list(nil, &usbDevices)
-        guard count > 0, let usbDevices else { return [] }
+        guard count >= 0, let usbDevices else { return cached }
         defer { libusb_free_device_list(usbDevices, 1) }
 
         var attachedSignatures: Set<USBPresenceSignature> = []
@@ -196,7 +219,8 @@ actor LibMTPDeviceDiscovery: MTPDeviceDiscovering {
                 serialNumber: nil,
                 vendorID: raw.device_entry.vendor_id,
                 productID: raw.device_entry.product_id,
-                busLocation: raw.bus_location
+                busLocation: raw.bus_location,
+                deviceNumber: raw.devnum
             )
             return MTPDeviceDescriptor(
                 stableID: stableID,
@@ -228,7 +252,8 @@ actor LibMTPDeviceDiscovery: MTPDeviceDiscovering {
             serialNumber: serialNumber,
             vendorID: raw.device_entry.vendor_id,
             productID: raw.device_entry.product_id,
-            busLocation: raw.bus_location
+            busLocation: raw.bus_location,
+            deviceNumber: raw.devnum
         )
 
         let storageIsReady = storageResult == 0 && !storages.isEmpty

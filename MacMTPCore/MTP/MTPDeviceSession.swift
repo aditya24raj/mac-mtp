@@ -21,6 +21,8 @@ final class MTPDeviceSession: @unchecked Sendable {
     private nonisolated(unsafe) static var handlesByDeviceID:
         [String: UnsafeMutablePointer<LIBMTP_mtpdevice_t>] = [:]
 
+    private nonisolated(unsafe) static var connectedDevicesByID: [String: MTPDeviceDescriptor] = [:]
+
     private let device: MTPDeviceDescriptor
     private let stateLock = NSLock()
     private var isInvalidated = false
@@ -41,6 +43,7 @@ final class MTPDeviceSession: @unchecked Sendable {
             // that can block on the dead transport — but never give a future
             // mount this session-local pointer for a newly attached device.
             Self.handlesByDeviceID.removeValue(forKey: stableID)
+            Self.connectedDevicesByID.removeValue(forKey: stableID)
         }
     }
 
@@ -72,6 +75,19 @@ final class MTPDeviceSession: @unchecked Sendable {
         for index in 0..<Int(count) {
             let rawDevice = rawDevices.advanced(by: index)
             let raw = rawDevice.pointee
+            // Never reopen another mounted phone merely to read its serial.
+            // Retained handles also let a remount reuse the original session.
+            if let connected = connectedDevicesByID.values.first(where: {
+                $0.vendorID == raw.device_entry.vendor_id
+                    && $0.productID == raw.device_entry.product_id
+                    && $0.busLocation == raw.bus_location
+                    && $0.deviceNumber == raw.devnum
+            }), handlesByDeviceID[connected.stableID] != nil {
+                if selector == nil || selector == "default" || selector == connected.stableID {
+                    return connected
+                }
+                continue
+            }
             guard let handle = LIBMTP_Open_Raw_Device_Uncached(rawDevice) else { continue }
 
             let serialNumber = takeOwnedString(LIBMTP_Get_Serialnumber(handle))
@@ -79,7 +95,8 @@ final class MTPDeviceSession: @unchecked Sendable {
                 serialNumber: serialNumber,
                 vendorID: raw.device_entry.vendor_id,
                 productID: raw.device_entry.product_id,
-                busLocation: raw.bus_location
+                busLocation: raw.bus_location,
+                deviceNumber: raw.devnum
             )
             guard selector == nil || selector == "default" || selector == stableID else {
                 LIBMTP_Release_Device(handle)
@@ -119,6 +136,7 @@ final class MTPDeviceSession: @unchecked Sendable {
                 friendlyName: friendlyName
             )
             handlesByDeviceID[stableID] = handle
+            connectedDevicesByID[stableID] = descriptor
             warmStorageRoots(handle, storages: storages)
             return descriptor
         }
@@ -243,6 +261,9 @@ final class MTPDeviceSession: @unchecked Sendable {
             .filter {
                 $0.pointee.device_entry.vendor_id == expected.vendorID
                     && $0.pointee.device_entry.product_id == expected.productID
+                    && (normalized(expected.serialNumber) != nil
+                        || ($0.pointee.bus_location == expected.busLocation
+                            && $0.pointee.devnum == expected.deviceNumber))
             }
             .sorted {
                 ($0.pointee.bus_location == expected.busLocation ? 0 : 1)

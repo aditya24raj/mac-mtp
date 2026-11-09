@@ -45,7 +45,8 @@ struct MTPDeviceDescriptor: Codable, Hashable, Identifiable, Sendable {
         serialNumber: String?,
         vendorID: UInt16,
         productID: UInt16,
-        busLocation: UInt32
+        busLocation: UInt32,
+        deviceNumber: UInt8
     ) -> String {
         let normalizedSerial = serialNumber?
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -56,10 +57,11 @@ struct MTPDeviceDescriptor: Codable, Hashable, Identifiable, Sendable {
             identity = "serial:\(normalizedSerial)"
         } else {
             identity = String(
-                format: "usb:%04x:%04x:%08x",
+                format: "usb:%04x:%04x:%08x:%02x",
                 vendorID,
                 productID,
-                busLocation
+                busLocation,
+                deviceNumber
             )
         }
 

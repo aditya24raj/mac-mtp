@@ -79,16 +79,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func startMonitoring() {
         fileSystemController.onUSBReservationChanged = { [weak self] reserved in
-            self?.discoveryController.setDeviceAccessSuspended(reserved)
+            self?.discoveryController.setReservedDevices(reserved)
+        }
+        discoveryController.onScanningChanged = { [weak self] scanning in
+            self?.fileSystemController.setDiscoveryActive(scanning)
         }
         discoveryController.onDevicesChanged = { [weak self] devices in
             self?.fileSystemController.setDevices(devices)
         }
-        discoveryController.startMonitoring()
         // Cached descriptors make an already-mounted volume visible at launch,
         // but only a live discovery result is proof that a phone is connected
         // and should trigger an automatic mount.
         fileSystemController.setDevices(discoveryController.devices, autoMount: false)
+        discoveryController.startMonitoring()
         Task { await fileSystemController.refresh() }
     }
 

@@ -6,13 +6,15 @@ final class MTPDeviceDescriptorTests: XCTestCase {
             serialNumber: "  ABC123  ",
             vendorID: 0x18d1,
             productID: 0x4ee1,
-            busLocation: 0x0010_0000
+            busLocation: 0x0010_0000,
+            deviceNumber: 2
         )
         let second = MTPDeviceDescriptor.makeStableID(
             serialNumber: "abc123",
             vendorID: 0xffff,
             productID: 0xffff,
-            busLocation: 0xffff_ffff
+            busLocation: 0xffff_ffff,
+            deviceNumber: 2
         )
 
         XCTAssertEqual(first, second)
@@ -25,19 +27,22 @@ final class MTPDeviceDescriptorTests: XCTestCase {
             serialNumber: nil,
             vendorID: 0x04e8,
             productID: 0x6860,
-            busLocation: 0x0010_0000
+            busLocation: 0x0010_0000,
+            deviceNumber: 2
         )
         let same = MTPDeviceDescriptor.makeStableID(
             serialNumber: " ",
             vendorID: 0x04e8,
             productID: 0x6860,
-            busLocation: 0x0010_0000
+            busLocation: 0x0010_0000,
+            deviceNumber: 2
         )
         let differentPort = MTPDeviceDescriptor.makeStableID(
             serialNumber: nil,
             vendorID: 0x04e8,
             productID: 0x6860,
-            busLocation: 0x0020_0000
+            busLocation: 0x0020_0000,
+            deviceNumber: 2
         )
 
         XCTAssertEqual(first, same)

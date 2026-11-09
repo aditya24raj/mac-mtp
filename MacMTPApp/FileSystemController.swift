@@ -70,7 +70,7 @@ private struct DeviceLifecycleRecord: Sendable {
     var reservesUSB: Bool { kernelMount != nil || pendingOperation != nil }
 
     private static func expectedMount(for descriptor: MTPDeviceDescriptor) -> URL {
-        try! MTPMountContract.mountPoint(displayName: descriptor.displayName)
+        try! MTPMountContract.mountPoint(stableID: descriptor.stableID, displayName: descriptor.displayName)
     }
 }
 
@@ -97,13 +97,15 @@ final class FileSystemController: ObservableObject {
         }
     }
 
-    var onUSBReservationChanged: ((Bool) -> Void)?
+    var onUSBReservationChanged: (([MTPDeviceDescriptor]) -> Void)?
 
     private let workspace: NSWorkspace
     private let helper: PrivilegedMountHelperClient
     private var cancellables: Set<AnyCancellable> = []
     private var refreshTimer: Timer?
-    private var lastUSBReservation = false
+    private var isDiscovering = false
+    private var deferredMounts: Set<String> = []
+    private var lastUSBReservation: [MTPDeviceDescriptor] = []
 
     init(
         workspace: NSWorkspace = .shared,
@@ -171,7 +173,24 @@ final class FileSystemController: ObservableObject {
         reconcileAutomaticMounts()
     }
 
+    /// Discovery closes its temporary handles before a mount may claim USB.
+    func setDiscoveryActive(_ active: Bool) {
+        isDiscovering = active
+        guard !active else { return }
+        let pending = deferredMounts
+        deferredMounts.removeAll()
+        for id in pending {
+            guard let record = deviceRecords[id], record.isConnected,
+                  record.descriptor.availability == .ready else { continue }
+            mount(record.descriptor)
+        }
+    }
+
     func mount(_ device: MTPDeviceDescriptor) {
+        guard !isDiscovering else {
+            deferredMounts.insert(device.stableID)
+            return
+        }
         guard extensionState == .enabled else {
             deviceRecords[device.stableID]?.error =
                 "Enable the Mac MTP File System extension before mounting."
@@ -397,7 +416,8 @@ final class FileSystemController: ObservableObject {
     }
 
     private func publishUSBReservation() {
-        let reserved = deviceRecords.values.contains(where: \.reservesUSB)
+        let reserved = deviceRecords.values.filter(\.reservesUSB)
+            .map(\.descriptor).sorted { $0.stableID < $1.stableID }
         guard reserved != lastUSBReservation else { return }
         lastUSBReservation = reserved
         onUSBReservationChanged?(reserved)
@@ -405,6 +425,6 @@ final class FileSystemController: ObservableObject {
 
     static func mountPoint(for device: MTPDeviceDescriptor) -> URL {
         // Discovery already supplies a non-empty model/manufacturer fallback.
-        try! MTPMountContract.mountPoint(displayName: device.displayName)
+        try! MTPMountContract.mountPoint(stableID: device.stableID, displayName: device.displayName)
     }
 }

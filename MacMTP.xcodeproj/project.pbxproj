@@ -79,6 +79,8 @@
 		EF0000000000000000000007 /* MTPDevicePresenceMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = R10000000000000000000007 /* MTPDevicePresenceMonitor.swift */; };
 		EF0000000000000000000008 /* MTPFSUtilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = R10000000000000000000008 /* MTPFSUtilities.swift */; };
 		EF0000000000000000000009 /* MTPMountTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = R10000000000000000000009 /* MTPMountTable.swift */; };
+		BT0000000000000000000094 /* LibMTPDeviceDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000005 /* LibMTPDeviceDiscovery.swift */; };
+		BT0000000000000000000095 /* MTPMultiDeviceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000091 /* MTPMultiDeviceTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -181,6 +183,7 @@
 		V10000000000000000000002 /* libusb-1.0.0.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = "libusb-1.0.0.dylib"; path = "Vendor/lib/libusb-1.0.0.dylib"; sourceTree = SOURCE_ROOT; };
 		V10000000000000000000003 /* licenses */ = {isa = PBXFileReference; lastKnownFileType = folder; name = licenses; path = Vendor/licenses; sourceTree = SOURCE_ROOT; };
 		V10000000000000000000004 /* EULA.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = EULA.md; sourceTree = SOURCE_ROOT; };
+		T10000000000000000000091 /* MTPMultiDeviceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPMultiDeviceTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -296,6 +299,7 @@
 				T10000000000000000000001 /* ReadOnlyBackendTests.swift */,
 				T10000000000000000000012 /* MTPVolumeTests.swift */,
 				T10000000000000000000090 /* MTPMountLifecycleTests.swift */,
+				T10000000000000000000091 /* MTPMultiDeviceTests.swift */,
 				E10000000000000000000042 /* ReadPerformanceTests.swift */,
 				T10000000000000000000003 /* MTPDeviceDescriptorTests.swift */,
 				T10000000000000000000004 /* MTPMetadataCacheTests.swift */,
@@ -552,6 +556,8 @@
 				BT0000000000000000000081 /* MTPVolume.swift in Sources */,
 				BT0000000000000000000091 /* MTPMountTable.swift in Sources */,
 				BT0000000000000000000092 /* MTPMountLifecycleTests.swift in Sources */,
+				BT0000000000000000000094 /* LibMTPDeviceDiscovery.swift in Sources */,
+				BT0000000000000000000095 /* MTPMultiDeviceTests.swift in Sources */,
 				BT0000000000000000000093 /* MTPFolderCache.swift in Sources */,
 				BT0000000000000000000082 /* MTPFSItem.swift in Sources */,
 				BT0000000000000000000083 /* MTPVolumeTests.swift in Sources */,
@@ -771,12 +777,14 @@
 		};
 		TC1000000000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = C10000000000000000000003 /* NativeDependencies.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "";
 				DEAD_CODE_STRIPPING = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
+					"$(SRCROOT)/Vendor/lib",
 					"@loader_path/../Frameworks",
 					"@executable_path/../Frameworks",
 				);
@@ -789,12 +797,14 @@
 		};
 		TC1000000000000000000002 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = C10000000000000000000003 /* NativeDependencies.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "";
 				DEAD_CODE_STRIPPING = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
+					"$(SRCROOT)/Vendor/lib",
 					"@loader_path/../Frameworks",
 					"@executable_path/../Frameworks",
 				);

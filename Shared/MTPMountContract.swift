@@ -32,7 +32,8 @@ enum MTPMountContract {
         stableID.range(of: stableIDPattern, options: .regularExpression) != nil
     }
 
-    static func mountPoint(displayName: String) throws -> URL {
+    static func mountPoint(stableID: String, displayName: String) throws -> URL {
+        guard validate(stableID: stableID) else { throw MTPMountContractError.invalidStableID }
         let safeName = displayName
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
@@ -44,7 +45,7 @@ enum MTPMountContract {
         guard !safeName.isEmpty, safeName.utf8.count <= 120 else {
             throw MTPMountContractError.invalidDisplayName
         }
-        return URL(fileURLWithPath: "/Volumes/Mac MTP - \(safeName)", isDirectory: true)
+        return URL(fileURLWithPath: "/Volumes/Mac MTP - \(safeName) (\(stableID.dropFirst(4)))", isDirectory: true)
     }
 
     static func carrierPayload(stableID: String) throws -> Data {

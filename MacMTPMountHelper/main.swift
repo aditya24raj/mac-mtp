@@ -231,7 +231,7 @@ private final class MountHelper: NSObject, PrivilegedMountHelperProtocol, @unche
             throw HelperError.invalidRequest("The device identifier is invalid.")
         }
         do {
-            return try MTPMountContract.mountPoint(displayName: displayName).path
+            return try MTPMountContract.mountPoint(stableID: stableID, displayName: displayName).path
         } catch {
             throw HelperError.invalidRequest(error.localizedDescription)
         }

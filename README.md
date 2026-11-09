@@ -84,6 +84,10 @@ provisioning.
    choose **Mount**. The device row then provides **Open in Finder** and
    **Unmount** actions.
 
+Multiple devices can remain mounted together, and connecting another phone
+continues discovery without reopening mounted devices. Each mount directory
+includes the device ID, so phones with the same display name have separate paths.
+
 The installed helper prepares the protected mount directory and a private,
 read-only 1 MB carrier image containing the device selector. It attaches that
 image without mounting it, then asks Disk Arbitration to mount it in the
@@ -92,10 +96,10 @@ under **Locations**. On macOS versions where Disk Arbitration does not yet
 probe the FSKit module, it falls back to the equivalent direct mount:
 
 ```sh
-sudo install -d -o "$USER" '/Volumes/Mac MTP - Pixel'
+sudo install -d -o "$USER" '/Volumes/Mac MTP - Pixel (DEVICE-ID)'
 hdiutil attach -nomount -readonly \
   -imagekey diskimage-class=CRawDiskImage /private/var/run/com.example.mac-mtp/mtp-DEVICE-ID.img
-mount -F -t macmtp -o rdonly /dev/diskN '/Volumes/Mac MTP - Pixel'
+mount -F -t macmtp -o rdonly /dev/diskN '/Volumes/Mac MTP - Pixel (DEVICE-ID)'
 ```
 
 `-F` resolves `macmtp` as an FSKit module. The extension reads the tagged
@@ -107,7 +111,7 @@ carrier to Mac MTP's strict header probe and publish a successful mount to
 Finder. Unmount from the app, Finder, Disk Utility, or:
 
 ```sh
-diskutil unmount '/Volumes/Mac MTP - Pixel'
+diskutil unmount '/Volumes/Mac MTP - Pixel (DEVICE-ID)'
 ```
 
 The helper first requests a normal unmount. If macOS reports `Resource busy`

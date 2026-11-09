@@ -3,8 +3,10 @@ import XCTest
 
 final class MTPVolumeTests: XCTestCase {
     func testSharedMountContractSanitizesAndRoundTripsCarrier() throws {
-        let mount = try MTPMountContract.mountPoint(displayName: " Phone:/\n ")
-        XCTAssertEqual(mount.path, "/Volumes/Mac MTP - Phone--")
+        let mount = try MTPMountContract.mountPoint(
+            stableID: "mtp-0123456789abcdef", displayName: " Phone:/\n "
+        )
+        XCTAssertEqual(mount.path, "/Volumes/Mac MTP - Phone-- (0123456789abcdef)")
 
         let stableID = "mtp-0123456789abcdef"
         let payload = try MTPMountContract.carrierPayload(stableID: stableID)
