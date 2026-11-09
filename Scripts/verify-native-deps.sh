@@ -16,25 +16,29 @@
 # It reads what is checked in.
 #
 #   ./Scripts/verify-native-deps.sh
+#   ./Scripts/verify-native-deps.sh --release-dir path/to/installer-directory
 #
-# Exits non-zero on the first thing that does not hold, having printed every
-# check either way.
+# With --release-dir, also requires the source archive and its valid checksum.
+# Exits non-zero if any check fails, after reporting all checks.
 #
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/Scripts/native-deps-config.sh"
 VENDOR="$ROOT/Vendor"
+RELEASE_DIR=""
+if [[ "$#" -gt 0 ]]; then
+    if [[ "$#" -ne 2 || "$1" != --release-dir || -z "$2" ]]; then
+        printf 'Usage: %s [--release-dir directory]\n' "$0" >&2
+        exit 2
+    fi
+    RELEASE_DIR="$2"
+fi
 
 failed=0
 check() {
     if [[ "$1" == "ok" ]]; then printf '  ok   %s\n' "$2"; else printf '  FAIL %s\n' "$2"; failed=1; fi
 }
-
-# For things that are wrong to ship but fine to have in a working tree, so that
-# a developer who is not cutting a release is not blocked by them.
-warned=0
-warn() { printf '  WARN %s\n' "$1"; warned=1; }
 
 printf '==> Verifying %s\n' "${VENDOR#"$ROOT"/}"
 
@@ -173,18 +177,54 @@ for license in "libmtp-COPYING" "libusb-COPYING"; do
     fi
 done
 
-# The notice promises the source archive sits next to the app, and nothing in
-# this repository puts it there yet -- there is no packaging step, and the
-# archive is not a build input. Whoever adds one has to make that promise true;
-# until then this says so out loud rather than letting a notice ship that
-# points at a file nobody ever copied.
-warn "nothing distributes libmtp-$LIBMTP_VERSION-macmtp-src.tar.gz yet; a packaging step must run Scripts/package-lgpl-source.sh and place its output beside the app"
+# Source output is required for releases, not for an ordinary checkout/build.
+if [[ -n "$RELEASE_DIR" ]]; then
+    archive_root="libmtp-$LIBMTP_VERSION-macmtp-src"
+    archive="$archive_root.tar.gz"
+    archive_path="$RELEASE_DIR/$archive"
+    checksum_path="$archive_path.sha256"
+    if [[ -s "$archive_path" ]]; then
+        check ok "release source archive is present"
+        if [[ -s "$checksum_path" ]] &&
+            [[ "$(cat "$checksum_path")" == "$(cd "$RELEASE_DIR" && shasum -a 256 "$archive")" ]]; then
+            check ok "release source checksum matches (with a portable filename)"
+        else
+            check fail "release source checksum is missing or does not match $archive"
+        fi
+        if members="$(tar -tzf "$archive_path")"; then
+            for entry in README.txt rebuild.sh COPYING COPYING.libusb \
+                "libmtp-$LIBMTP_VERSION/configure" "libmtp-$LIBMTP_VERSION/src/libmtp.sym" \
+                "libusb-$LIBUSB_VERSION/configure"; do
+                if grep -Fx -- "$archive_root/$entry" <<<"$members" >/dev/null; then
+                    check ok "release source contains $entry"
+                else
+                    check fail "release source is missing $entry"
+                fi
+            done
+            for patch_file in "${patches[@]}"; do
+                entry="$archive_root/patches/${patch_file##*/}"
+                if grep -Fx -- "$entry" <<<"$members" >/dev/null &&
+                    tar -xOf "$archive_path" "$entry" | cmp -s "$patch_file" -; then
+                    check ok "release source includes matching ${patch_file##*/}"
+                else
+                    check fail "release source patch is missing or differs: ${patch_file##*/}"
+                fi
+            done
+        else
+            check fail "release source archive cannot be read"
+        fi
+    else
+        check fail "release source archive is missing or empty: $archive_path"
+    fi
+fi
 
 if [[ "$failed" -eq 0 ]]; then
     printf '\nVendor/ matches what Scripts/native-deps-config.sh describes.\n'
-    [[ "$warned" -eq 0 ]] || printf 'One or more warnings above must be resolved before a public release.\n'
+    if [[ -n "$RELEASE_DIR" ]]; then
+        printf 'Release source archive and checksum are valid.\n'
+    fi
 else
-    printf '\nerror: Vendor/ does not match Scripts/native-deps-config.sh.\n' >&2
-    printf 'Re-run ./Scripts/build-native-deps.sh and commit the result.\n' >&2
+    printf '\nerror: dependency or release-source verification failed.\n' >&2
+    printf 'Repair the failed checks above before building or distributing.\n' >&2
     exit 1
 fi

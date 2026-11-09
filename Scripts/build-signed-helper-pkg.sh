@@ -8,6 +8,9 @@
 #
 #   ./Scripts/build-signed-helper-pkg.sh [output.pkg]
 #
+# Verifies Vendor/ and writes the corresponding library source archive and
+# checksum beside the installer. Distribute all three files together.
+#
 # Set MACMTP_INSTALLER_IDENTITY to a Developer ID Installer identity to sign
 # the outer package. The app and helper are always signed with the same Apple
 # Development/Developer ID Application identity selected by Xcode.
@@ -16,6 +19,7 @@ set -euo pipefail
 export COPYFILE_DISABLE=1
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/Scripts/native-deps-config.sh"
 DERIVED_DATA="$ROOT/.build/helper-package"
 APP="$DERIVED_DATA/Build/Products/Release/Mac MTP.app"
 DIST="$ROOT/.build/dist"
@@ -28,6 +32,8 @@ fail() { printf '\nerror: %s\n' "$*" >&2; exit 1; }
 if [[ "$PKG" != /* ]]; then
     PKG="$PWD/$PKG"
 fi
+RELEASE_DIR="$(dirname "$PKG")"
+SOURCE_ARCHIVE="$RELEASE_DIR/libmtp-$LIBMTP_VERSION-macmtp-src.tar.gz"
 
 for tool in xcodebuild xcrun swiftc lipo codesign pkgbuild; do
     command -v "$tool" >/dev/null 2>&1 || fail "required tool is missing: $tool"
@@ -63,6 +69,13 @@ cleanup() {
     rm -rf "$TEMP_ROOT"
 }
 trap cleanup EXIT
+
+log "Verifying vendored dependencies"
+"$ROOT/Scripts/verify-native-deps.sh"
+
+log "Packaging corresponding library source"
+"$ROOT/Scripts/package-lgpl-source.sh" "$RELEASE_DIR"
+"$ROOT/Scripts/verify-native-deps.sh" --release-dir "$RELEASE_DIR"
 
 log "Building the signed Release app"
 xcodebuild \
@@ -155,6 +168,8 @@ fi
 
 log "Done"
 printf 'Installer package: %s\n' "$PKG"
+printf 'Library source: %s\nChecksum: %s\n' "$SOURCE_ARCHIVE" "$SOURCE_ARCHIVE.sha256"
+printf '%s\n' 'Distribute the installer, source archive, and checksum together.'
 printf '%s\n' \
     'Opening this package invokes the standard macOS Installer, which asks an' \
     'administrator to approve installation of the narrowly scoped mount helper.'

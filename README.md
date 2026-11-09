@@ -147,6 +147,27 @@ network access. `Scripts/build-native-deps.sh` regenerates them from pinned
 upstream sources, and `Scripts/package-lgpl-source.sh` builds the corresponding
 LGPL source archive.
 
+The signed-installer script runs dependency verification, generates the source
+archive, and validates its checksum and expected contents before building. It
+writes these three files to `.build/dist/` (or beside a custom output `.pkg`):
+
+- `MacMTP-with-helper.pkg`
+- `libmtp-1.1.23-macmtp-src.tar.gz`
+- `libmtp-1.1.23-macmtp-src.tar.gz.sha256`
+
+Distribute all three together. Users can find the archive name and retrieval
+instructions under **Mac MTP → Acknowledgements… → Notice**. The source archive
+contains the native libraries, patches, and rebuild instructions; it is not
+installed into Applications and does not contain the Mac MTP application source.
+The first source-packaging run needs network access unless the pinned upstream
+tarballs are already cached.
+
+To check an existing set of release source files without rebuilding:
+
+```sh
+./Scripts/verify-native-deps.sh --release-dir .build/dist
+```
+
 ## Diagnostics
 
 The app logs under `dev.mac-mtp.app`; the filesystem extension logs under

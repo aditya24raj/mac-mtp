@@ -101,6 +101,29 @@ unplug during reads, teardown, and reconnect recovery passed on the cleaned-up
 build with this phone. Only the one Pixel 6a was available; simultaneous-device
 behavior remains covered by the automated tests, not this live run.
 
+## Release workflow validation — 2026-11-09
+
+The installer script now verifies Vendor, generates the library source archive
+and checksum beside the selected installer output, and validates those source
+files before building the signed app/helper package. The generated Notice shown
+in Acknowledgements explains how to obtain and use the companion source files.
+
+Validation passed:
+
+- Shell syntax checks and ordinary dependency verification.
+- Source packaging and release verification with spaces in the output path.
+- Negative checks: absent archive, absent checksum, incorrect checksum,
+  unreadable archive with a matching checksum, incomplete archive with a matching
+  checksum, and an unknown command-line option all returned nonzero.
+- The complete signed universal installer build produced the `.pkg`, source
+  `.tar.gz`, and `.sha256` together in `.build/dist/`.
+- The actual installer was expanded and inspected: the app and helper signatures
+  verified, the Notice matched the regenerated source, and the launch daemon and
+  postinstall script were present. Release source contents and patches passed
+  verification. Signature checks used system trust services outside the sandbox.
+
+The rebuilt installer has not been reinstalled or published by this step.
+
 ## Deferred
 
 Disk metadata persistence is unchanged. Before removing it, compare cold startup

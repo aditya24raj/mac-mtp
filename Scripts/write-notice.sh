@@ -60,12 +60,20 @@ Because the libmtp we ship is modified, its complete corresponding source
 travels with the app rather than being left to upstream: the pinned upstream
 release with our patches applied, the patches on their own, and one
 self-contained rebuild script. The archive also includes the unmodified libusb
-source used by that rebuild. Look for
+source used by that rebuild. The installer distribution includes these files:
 
   libmtp-$LIBMTP_VERSION-macmtp-src.tar.gz
+  libmtp-$LIBMTP_VERSION-macmtp-src.tar.gz.sha256
 
-alongside this app. Scripts/package-lgpl-source.sh in the Mac MTP repository
-is what produces that archive, and $LIBMTP_PATCH_DIR holds the patches.
+Keep them alongside the .pkg installer when downloading or sharing Mac MTP.
+They are separate downloads, not files installed into the Applications folder.
+If you received only the installer, obtain the matching archive and checksum
+from the same distributor or release download location.
+
+Extract the .tar.gz archive and read README.txt for build instructions.
+This archive contains the library sources and our patches, not Mac MTP's
+application source. Scripts/package-lgpl-source.sh in the Mac MTP repository
+produces it, and $LIBMTP_PATCH_DIR holds the patches.
 NOTICE_TEXT
 
 printf 'Wrote %s\n' "${NOTICE#"$ROOT"/}"
