@@ -86,7 +86,6 @@ enum MTPMountContract {
 }
 
 @objc protocol PrivilegedMountHelperProtocol {
-    func ping(reply: @escaping @Sendable (String?) -> Void)
     func mount(
         stableID: String,
         displayName: String,

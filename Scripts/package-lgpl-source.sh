@@ -9,12 +9,12 @@
 # ours to distribute.
 #
 # The archive this produces is meant to travel with the binary -- inside the
-# disk image, beside the app. Source accompanying the binary discharges the
+# distribution, beside the signed installer. Source accompanying the binary discharges the
 # obligation outright, with nothing left hosted that has to keep resolving for
 # as long as the build is in someone's hands.
 #
-# Scripts/build-adhoc-dmg.sh places the resulting archive and checksum beside
-# the app in its development disk image. Other release pipelines must likewise
+# Distribute the resulting archive and checksum alongside
+# the signed installer. Other release pipelines must likewise
 # ship both files wherever they hand over the binary.
 #
 #   ./Scripts/package-lgpl-source.sh [output-directory]
@@ -280,11 +280,10 @@ printf '  %s\n  %s\n\n' "$ARCHIVE" "$ARCHIVE.sha256"
 cat "$ARCHIVE.sha256"
 cat <<'NEXT'
 
-Ship both beside the app -- inside the disk image, or wherever the binary is
+Ship both beside the signed installer, or wherever the binary is
 handed over. The LGPL obligation is discharged by the source accompanying the
 binary, so nothing here has to stay hosted anywhere.
 
-This script only creates the archive. Scripts/build-adhoc-dmg.sh places it in
-the development disk image; other release pipelines must place it alongside
-the binary themselves.
+This script only creates the archive. Release pipelines must place it and its
+checksum alongside the signed installer.
 NEXT

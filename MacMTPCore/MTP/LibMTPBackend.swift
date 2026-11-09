@@ -144,8 +144,7 @@ final class LibMTPBackend: MTPReadOnlyBackend, @unchecked Sendable {
     /// safe.
     private func listing(
         of folderID: MTPItemID,
-        refresh: Bool = false,
-        lane: MTPUSBScheduler.Lane = .interactive
+        refresh: Bool = false
     ) async throws -> MTPDirectoryListing {
         // An incomplete generation never satisfies a request for fresh data:
         // it is retained because the handles it did find stay valid for
@@ -167,7 +166,7 @@ final class LibMTPBackend: MTPReadOnlyBackend, @unchecked Sendable {
         let (task, isOwner) = listings.read(of: folderID) { [weak self] in
             Task {
                 guard let self else { throw MTPBackendError.itemNotFound(folderID) }
-                return try await self.performListing(of: folderID, lane: lane)
+                return try await self.performListing(of: folderID)
             }
         }
         defer { if isOwner { listings.finishRead(of: folderID) } }
@@ -175,8 +174,7 @@ final class LibMTPBackend: MTPReadOnlyBackend, @unchecked Sendable {
     }
 
     private func performListing(
-        of folderID: MTPItemID,
-        lane: MTPUSBScheduler.Lane = .interactive
+        of folderID: MTPItemID
     ) async throws -> MTPDirectoryListing {
         guard folderID.kind == .storage || storageIDs.contains(folderID.storageID) else {
             throw MTPBackendError.itemNotFound(folderID)
@@ -196,7 +194,7 @@ final class LibMTPBackend: MTPReadOnlyBackend, @unchecked Sendable {
 
         let listingStart = DispatchTime.now()
         let storageID = folderID.storageID
-        let handles = try await session.perform(lane: lane) { device in
+        let handles = try await session.perform { device in
             try Self.childHandles(
                 storageID: storageID,
                 parentHandle: folderHandle,
@@ -211,13 +209,12 @@ final class LibMTPBackend: MTPReadOnlyBackend, @unchecked Sendable {
         if let bulk = try await bulkListing(
             folderID: folderID,
             folderHandle: folderHandle,
-            handles: handles,
-            lane: lane
+            handles: handles
         ) {
             read = bulk
         } else {
             let perItemStart = DispatchTime.now()
-            read = try await session.perform(lane: lane) { device in
+            read = try await session.perform { device in
                 Self.perObjectItems(
                     handles: handles,
                     folderID: folderID,
@@ -232,7 +229,7 @@ final class LibMTPBackend: MTPReadOnlyBackend, @unchecked Sendable {
         // exactly the work it stopped to avoid, and a session unhealthy enough
         // to abandon a folder will not answer a few thousand more requests.
         if read.attemptedEveryHandle, !read.undescribedHandles.isEmpty {
-            read = try await describingAgain(read, folderID: folderID, lane: lane)
+            read = try await describingAgain(read, folderID: folderID)
         }
 
         var items = read.items
@@ -263,11 +260,10 @@ final class LibMTPBackend: MTPReadOnlyBackend, @unchecked Sendable {
     /// alternative is dropping the objects entirely.
     private func describingAgain(
         _ read: FolderRead,
-        folderID: MTPItemID,
-        lane: MTPUSBScheduler.Lane
+        folderID: MTPItemID
     ) async throws -> FolderRead {
         let pending = read.undescribedHandles
-        let retry = try await session.perform(lane: lane) { device in
+        let retry = try await session.perform { device in
             Self.perObjectItems(handles: pending, folderID: folderID, device: device)
         }
 

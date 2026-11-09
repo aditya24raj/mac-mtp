@@ -17,10 +17,6 @@ enum PrivilegedMountHelperError: LocalizedError, Sendable {
 /// Client for the root launch daemon installed by Mac MTP's signed package.
 /// Both peers enforce code-signing requirements before exposing any methods.
 final class PrivilegedMountHelperClient: @unchecked Sendable {
-    func ping() async throws {
-        try await request { proxy, reply in proxy.ping(reply: reply) }
-    }
-
     func mount(stableID: String, displayName: String) async throws {
         try await request { proxy, reply in
             proxy.mount(stableID: stableID, displayName: displayName, reply: reply)

@@ -9,8 +9,7 @@ Provider replica.
 
 This branch intentionally supports macOS 26.4 and newer. The former replicated
 File Provider adapter and its transfer UI have been removed. Mutating FSKit
-operations return `EROFS`; the backend's write primitives remain available for
-a later writable phase.
+operations return `EROFS`; the backend exposes only read operations.
 
 ## Architecture
 
@@ -133,7 +132,7 @@ Run the logic tests by replacing `build` with `test`.
 
 - `MacMTPFSKit/` contains the FSKit lifecycle, volume, and item adapters.
 - `MacMTPCore/MTP/` contains the framework-independent MTP model,
-  cache, scheduler, device session, and libmtp backend.
+  cache, serialized device session, and libmtp backend.
 - `MacMTPApp/` contains device discovery, the host UI, login-item handling, and
   diagnostics.
 - `Shared/` contains the mount/XPC contract, device descriptors, and app-private
@@ -171,3 +170,7 @@ The rationale and measurements behind backend constants remain in
 [`Docs/Measurements.md`](Docs/Measurements.md). The old File Provider phase
 brief is retained only as historical context in
 [`Docs/Archive/Phase1.md`](Docs/Archive/Phase1.md).
+
+The signed installer is the supported installation path. The obsolete ad-hoc
+DMG builder and experimental local-carrier mounting script have been retired;
+they did not install the privileged helper required by the supported workflow.

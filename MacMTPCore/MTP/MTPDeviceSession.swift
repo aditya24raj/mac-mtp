@@ -6,18 +6,15 @@ import Foundation
 /// The one place USB is touched.
 ///
 /// A device has one MTP session and libmtp's handle is not thread-safe, so
-/// every operation in this process runs on one queue, one at a time. That is
-/// true whatever the caller does, so the only freedom left is order, and
-/// `lane` is how a caller spends it.
+/// every operation in this process runs on one shared serial queue, including
+/// connection and handle invalidation for every device.
 ///
 /// The libmtp handle is opened once per device and deliberately never released:
 /// releasing and reopening inside one process yields a handle that accepts
 /// commands and fails every request. A failed operation therefore never closes
 /// it. See Docs/Measurements.md#libmtp-handle.
 final class MTPDeviceSession: @unchecked Sendable {
-    private static let scheduler = MTPUSBScheduler(
-        queue: DispatchQueue(label: "dev.mac-mtp.usb", qos: .userInitiated)
-    )
+    private static let usbQueue = DispatchQueue(label: "dev.mac-mtp.usb", qos: .userInitiated)
     private static let initializeLibMTP: Void = LIBMTP_Init()
     /// Only ever read or written from inside a scheduled operation, which is
     /// what serializes it.
@@ -39,7 +36,7 @@ final class MTPDeviceSession: @unchecked Sendable {
         stateLock.withLock { isInvalidated = true }
         guard discardingHandle else { return }
         let stableID = device.stableID
-        Self.scheduler.enqueue(lane: .interactive) {
+        Self.usbQueue.async {
             // The device is physically gone. Do not release through libmtp —
             // that can block on the dead transport — but never give a future
             // mount this session-local pointer for a newly attached device.
@@ -53,7 +50,7 @@ final class MTPDeviceSession: @unchecked Sendable {
     static func connect(selector: String?) async throws -> MTPDeviceDescriptor {
         _ = initializeLibMTP
         return try await withCheckedThrowingContinuation { continuation in
-            scheduler.enqueue(lane: .interactive) {
+            usbQueue.async {
                 continuation.resume(with: Result {
                     try connectSynchronously(selector: selector)
                 })
@@ -61,7 +58,7 @@ final class MTPDeviceSession: @unchecked Sendable {
         }
     }
 
-    /// Runs on `scheduler` and therefore owns all libmtp access in this
+    /// Runs on `usbQueue` and therefore owns all libmtp access in this
     /// process, just like `handle(for:)`.
     private static func connectSynchronously(selector: String?) throws -> MTPDeviceDescriptor {
         var rawDevices: UnsafeMutablePointer<LIBMTP_raw_device_t>?
@@ -174,7 +171,6 @@ final class MTPDeviceSession: @unchecked Sendable {
     /// it: one slow transfer can leave interactive work waiting for a long time,
     /// and by then the caller may be gone.
     func perform<Output: Sendable>(
-        lane: MTPUSBScheduler.Lane = .interactive,
         _ operation: @escaping @Sendable (UnsafeMutablePointer<LIBMTP_mtpdevice_t>) throws -> Output
     ) async throws -> Output {
         guard stateLock.withLock({ !isInvalidated }) else {
@@ -183,7 +179,7 @@ final class MTPDeviceSession: @unchecked Sendable {
         let cancellation = CancellationFlag()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                Self.scheduler.enqueue(lane: lane) { [device] in
+                Self.usbQueue.async { [device] in
                     guard !cancellation.isSet,
                           self.stateLock.withLock({ !self.isInvalidated }) else {
                         continuation.resume(throwing: CancellationError())

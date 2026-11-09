@@ -210,10 +210,10 @@ final class FileSystemController: ObservableObject {
                 if let mountURL = deviceRecords[device.stableID]?.kernelMount {
                     // The mount landed even though its wrapper reported a
                     // late error; keep the kernel-observed truth.
-                    deviceRecords[device.stableID]?.error = Self.friendlyMessage(for: error)
+                    deviceRecords[device.stableID]?.error = error.localizedDescription
                     nudgeDiskArbitration(for: mountURL)
                 } else {
-                    deviceRecords[device.stableID]?.error = Self.friendlyMessage(for: error)
+                    deviceRecords[device.stableID]?.error = error.localizedDescription
                 }
                 publishUSBReservation()
             }
@@ -247,7 +247,7 @@ final class FileSystemController: ObservableObject {
                 // prevent duplicates, but this operation has now finished.
                 deviceRecords[device.stableID]?.pendingOperation = nil
                 refreshMountStates(reconcileDevices: false)
-                deviceRecords[device.stableID]?.error = Self.friendlyMessage(for: error)
+                deviceRecords[device.stableID]?.error = error.localizedDescription
                 publishUSBReservation()
             }
         }
@@ -406,9 +406,5 @@ final class FileSystemController: ObservableObject {
     static func mountPoint(for device: MTPDeviceDescriptor) -> URL {
         // Discovery already supplies a non-empty model/manufacturer fallback.
         try! MTPMountContract.mountPoint(displayName: device.displayName)
-    }
-
-    private static func friendlyMessage(for error: any Error) -> String {
-        return error.localizedDescription
     }
 }

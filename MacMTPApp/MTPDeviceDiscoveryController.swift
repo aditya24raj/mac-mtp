@@ -17,8 +17,7 @@ final class MTPDeviceDiscoveryController: ObservableObject {
     private static let unavailableDeviceRetryInterval = Duration.seconds(3)
 
     /// Nothing is pending, so rescan rarely: only to pick up storage figures
-    /// that changed under a connected phone, and to retry a domain removal that
-    /// macOS rejected earlier.
+    /// that changed under a connected phone.
     private static let idleReconcileInterval = Duration.seconds(30)
 
     /// libusb could not arm hotplug callbacks on this system. Fall back to the
@@ -32,13 +31,8 @@ final class MTPDeviceDiscoveryController: ObservableObject {
 
     @Published private(set) var devices: [MTPDeviceDescriptor] = []
     @Published private(set) var isScanning = false
-    @Published private(set) var lastScanDate: Date?
     @Published private(set) var errorMessage: String?
-    /// Whether libusb hotplug callbacks are armed. Published because the scan
-    /// timestamp alone is misleading once scans are event-driven: a longer gap
-    /// between them means the opposite of a stale app, and a silent fallback to
-    /// polling would otherwise look like nothing more than a faster number.
-    @Published private(set) var isWatchingUSBEvents = false
+    private var isWatchingUSBEvents = false
 
     var onDevicesChanged: (([MTPDeviceDescriptor]) -> Void)?
 
@@ -159,7 +153,6 @@ final class MTPDeviceDiscoveryController: ObservableObject {
                 devices = discovered
                 onDevicesChanged?(discovered)
                 persistReadyDevices(discovered)
-                lastScanDate = Date()
                 errorMessage = nil
                 Self.logger.info("Discovered \(discovered.count) MTP device(s)")
             } catch is CancellationError {
@@ -218,13 +211,6 @@ final class MTPDeviceDiscoveryController: ObservableObject {
             }
             await refresh()
         }
-    }
-
-    /// How the next scan will be triggered, shown next to the scan timestamp.
-    var monitoringDescription: String {
-        isWatchingUSBEvents
-            ? "watching USB events"
-            : "polling every \(Self.fallbackPollInterval.components.seconds)s"
     }
 
     /// The interval between unprompted rescans, which depends on what the last

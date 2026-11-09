@@ -12,8 +12,7 @@ extension LibMTPBackend {
     func bulkListing(
         folderID: MTPItemID,
         folderHandle: UInt32,
-        handles: [UInt32],
-        lane: MTPUSBScheduler.Lane
+        handles: [UInt32]
     ) async throws -> FolderRead? {
         guard bulkMetadata.isEnabled, handles.count >= MTPTuning.bulkFolderThreshold else {
             return nil
@@ -23,7 +22,7 @@ extension LibMTPBackend {
         // MTP reports objects directly inside a storage with parent object 0,
         // so a storage root is queryable the same way.
         let queryHandle = folderID.kind == .storage ? 0 : folderHandle
-        guard let bulk = try await session.perform(lane: lane, { device in
+        guard let bulk = try await session.perform({ device in
             Self.bulkChildren(
                 from: device,
                 folderID: folderID,
@@ -72,7 +71,7 @@ extension LibMTPBackend {
         // can fail for the reason this check exists, so it stops costing three
         // metadata round trips on every folder read.
         if bulkMetadata.needsVerification {
-            switch try await session.perform(lane: lane, { device in
+            switch try await session.perform({ device in
                 Self.bulkResultsMatchPerObjectMetadata(live, device: device)
             }) {
             case .matched:

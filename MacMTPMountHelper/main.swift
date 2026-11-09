@@ -20,10 +20,6 @@ private final class MountHelper: NSObject, PrivilegedMountHelperProtocol, @unche
         self.requestingGID = requestingGID
     }
 
-    func ping(reply: @escaping @Sendable (String?) -> Void) {
-        reply(nil)
-    }
-
     func mount(
         stableID: String,
         displayName: String,

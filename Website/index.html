@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Mac MTP mounts a connected Android phone in the macOS Finder sidebar as a real location - browse, copy both ways, and open files straight from the device.">
+<meta name="description" content="Mac MTP mounts a connected Android phone in the macOS Finder sidebar as a real location - browse, copy files to your Mac, and read files straight from the device.">
 <title>Mac MTP</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -499,8 +499,7 @@ section h2 { font-size: clamp(28px, 3.6vw, 40px); font-weight: 700; }
 .opt.sel { background: color-mix(in srgb, var(--accent) 11%, transparent); color: var(--accent); font-weight: 600; }
 .opt.sel i { opacity: 1; border-color: var(--accent); background: var(--accent); box-shadow: inset 0 0 0 1.5px var(--surface); }
 
-/* 3 - the File Provider domain in Finder. The domain is the phone model;
-   Mac MTP is Finder's provider name, not a prefix added to the Location. */
+/* 3 - the FSKit volume under Finder Locations. */
 .stage.pad { justify-content: center; padding: 16px; }
 .finder-mini {
   height: 190px; display: grid; grid-template-columns: 112px 1fr;
@@ -714,7 +713,7 @@ section { padding: 104px 0; }
     <div class="lead">
       <p class="eyebrow">Android files, native to macOS</p>
       <h1>Your phone, in <em>Finder</em>.</h1>
-      <p class="hero-dek">Plug in your Android phone and browse it like any other drive. No cloud, no companion file browser, no new habits.</p>
+      <p class="hero-dek">Browse your Android phone in Finder and copy files to your Mac. Read-only access, with no cloud or companion file browser.</p>
     </div>
     <div class="buy">
       <a class="btn" href="#get">Get notified</a>
@@ -749,7 +748,7 @@ section { padding: 104px 0; }
         </div>
       </div>
     </div>
-    <p class="caption">A real Finder location, powered by the file provider built into macOS.</p>
+    <p class="caption">A read-only Finder location, powered by macOS FSKit.</p>
   </div>
 </div>
 
@@ -783,7 +782,7 @@ section { padding: 104px 0; }
         </div>
         <div class="say">
           <h3>Browse without downloading.</h3>
-          <p>Thumbnails load, bytes don't. Even a huge photo library costs nothing to look through.</p>
+          <p>Folder listings read metadata without downloading every file. Opening a file reads the requested bytes from your phone.</p>
         </div>
       </div>
 
@@ -792,29 +791,22 @@ section { padding: 104px 0; }
           <div class="drop">
             <span class="chip"><span class="sq"></span> report.pdf</span>
             <span class="arrow">→</span>
-            <span class="target">Drop on Mac MTP - Pixel 6a</span>
+            <span class="target">Copy to your Mac</span>
           </div>
         </div>
         <div class="say">
-          <h3>Drag files onto the phone.</h3>
-          <p>Copy either way, plus new folders, rename, move and delete.</p>
+          <h3>Copy files to your Mac.</h3>
+          <p>Drag files from the phone to your Mac. Files on the phone stay read-only.</p>
         </div>
       </div>
 
       <div class="feature">
         <div class="art">
-          <div class="xfer">
-            <div>
-              <div class="line"><b>Downloading from &ldquo;Pixel 6a&rdquo;</b><span>68%</span></div>
-              <div class="bar"><i style="width: 68%"></i></div>
-              <div class="sub">PXL_20260828_1129.mp4</div>
-              <div class="sub num">284.6 MB of 418.5 MB &middot; 21.4 MB/s &middot; 6s left</div>
-            </div>
-          </div>
+          <div class="drop"><span class="chip"><span class="sq"></span> video.mp4</span><span class="arrow">&rarr;</span><span class="target">Open in your Mac app</span></div>
         </div>
         <div class="say">
-          <h3>A transfer panel that tells the truth.</h3>
-          <p>Bytes copied, the live rate, and the time left - while Finder&rsquo;s own sheet just says &ldquo;Preparing to copy&rdquo;.</p>
+          <h3>Read files straight from the device.</h3>
+          <p>Open files from Finder. Partial reads fetch the requested data without first downloading the whole file.</p>
         </div>
       </div>
 
@@ -825,8 +817,8 @@ section { padding: 104px 0; }
           <div class="row"><span class="sq"></span> IMG_20260829_184357.jpg <span class="when">Yesterday</span></div>
         </div>
         <div class="say">
-          <h3>New photos turn up on their own.</h3>
-          <p>Shoot with the folder open and the file appears. No refresh.</p>
+          <h3>Refresh folder contents as you browse.</h3>
+          <p>Folder listings refresh as you browse; recently cached listings may take up to a minute to update.</p>
         </div>
       </div>
 
@@ -859,8 +851,8 @@ section { padding: 104px 0; }
           </div>
         </div>
         <span class="n">1</span>
-        <h3>Open Mac MTP</h3>
-        <p>The window opens and device monitoring starts.</p>
+        <h3>Install and enable Mac MTP</h3>
+        <p>Run the signed installer, then enable Mac MTP in System Settings &rarr; General &rarr; Login Items &amp; Extensions &rarr; File System Extensions.</p>
       </div>
       <div class="step">
         <div class="stage mid" aria-hidden="true">
@@ -906,7 +898,7 @@ section { padding: 104px 0; }
       </div>
     </div>
     <div class="reqs">
-      <span>macOS 15 Sequoia or newer</span>
+      <span>macOS 26.4 or newer</span>
       <span>Apple silicon &amp; Intel</span>
       <span>Android 8+ over MTP</span>
       <span>No network access</span>
