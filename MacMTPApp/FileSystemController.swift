@@ -331,15 +331,13 @@ final class FileSystemController: ObservableObject {
     }
 
     func openFileSystemExtensionSettings() {
-        // FSClient gains a direct settings method in the next SDK. Keep this
-        // runtime path so the same binary adopts it when present, while 26.5
-        // opens the enclosing Login Items & Extensions pane.
-        let selector = Selector(("openFileSystemExtensionsSettings"))
-        if FSClient.shared.responds(to: selector) {
-            FSClient.shared.perform(selector)
-        } else {
-            SMAppService.openSystemSettingsLoginItems()
+        // macOS 27 can open the File System Extensions pane directly. Earlier
+        // versions, or a failed attempt, get the enclosing Login Items &
+        // Extensions pane.
+        if #available(macOS 27.0, *), FSClient.shared.openFileSystemExtensionsSettings() {
+            return
         }
+        SMAppService.openSystemSettingsLoginItems()
     }
 
     private func refreshExtensionState() async {

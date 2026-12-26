@@ -41,7 +41,7 @@ stale listings are refreshed before FSKit returns them.
 ## Requirements
 
 - macOS 26.4 or newer
-- Xcode 26.4 or newer
+- Xcode 27 or newer (the macOS 27 SDK)
 - An Apple Development provisioning profile containing the
   `com.apple.developer.fskit.fsmodule` entitlement for live mounts
 

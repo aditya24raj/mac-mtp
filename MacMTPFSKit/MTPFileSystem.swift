@@ -42,7 +42,7 @@ final class MTPFileSystem: FSUnaryFileSystem, FSUnaryFileSystemOperations, @unch
                 let volume = try await mounts.volume(for: selector, resource: resource) {
                     try await Self.connect(
                         selector: selector,
-                        onDisconnect: { [weak self] in self?.forget(selector) }
+                        onDisconnect: { [weak self = self] in self?.forget(selector) }
                     )
                 }
                 refreshContainerStatus(whenEmpty: .ENOTCONN)

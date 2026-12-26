@@ -66,7 +66,7 @@ final class MTPMountTable: @unchecked Sendable {
             }
             return volume
         } catch {
-            lock.withLock { loadsInFlight.removeValue(forKey: selector) }
+            _ = lock.withLock { loadsInFlight.removeValue(forKey: selector) }
             throw error
         }
     }
