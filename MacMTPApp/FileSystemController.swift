@@ -28,6 +28,24 @@ enum FileSystemExtensionState: Equatable, Sendable {
         }
     }
 
+    /// The one thing the user does not already know.
+    ///
+    /// Deliberately short: the headline says the extension is off, and "Open
+    /// System Settings" lands on the File System Extensions pane itself, so
+    /// spelling out the route there was telling them what they could already
+    /// see. What is left is which switch to flip — the name is the
+    /// extension's `CFBundleDisplayName`, the string System Settings shows.
+    var recoverySuggestion: String? {
+        switch self {
+        case .disabled:
+            "Turn on “Mac MTP File System”."
+        case .notInstalled:
+            "Reinstall Mac MTP to register “Mac MTP File System”."
+        case .checking, .enabled, .failed:
+            nil
+        }
+    }
+
     var needsAttention: Bool {
         self != .enabled && self != .checking
     }

@@ -101,27 +101,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let rootView = ContentView(
             discoveryController: discoveryController,
             fileSystemController: fileSystemController,
+            launchAtLoginController: launchAtLoginController,
             showDiagnostics: { [weak self] in self?.showDiagnostics() }
         )
         let hosting = NSHostingController(rootView: rootView)
+        // Let SwiftUI size the window from the form's ideal size, so it ends
+        // where the content does and grows by one row when a second phone
+        // appears.
+        hosting.sizingOptions = [.preferredContentSize]
         let window = NSWindow(contentViewController: hosting)
         window.title = "Mac MTP"
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.isReleasedWhenClosed = false
         window.delegate = self
-        // The sidebar runs the full height of the window, so the toolbar has to
-        // span both columns rather than sit in a separate title bar.
-        window.toolbarStyle = .unified
-        window.setContentSize(NSSize(width: 760, height: 480))
-        window.contentMinSize = NSSize(width: 660, height: 420)
+        // Only a starting size and a floor; `sizingOptions` above owns the rest.
+        window.setContentSize(NSSize(width: 580, height: 260))
+        window.contentMinSize = NSSize(width: 520, height: 180)
         window.center()
         window.setFrameAutosaveName("MacMTPMainWindow")
 
-        // SwiftUI installs the NSToolbar after this run-loop turn. Toolbar
-        // actions read better with their labels, as they do in Disk Utility.
-        DispatchQueue.main.async { [weak window] in
-            window?.toolbar?.displayMode = .iconAndLabel
-        }
+        mainWindow = window
         return window
     }
 

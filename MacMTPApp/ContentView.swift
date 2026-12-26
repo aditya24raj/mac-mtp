@@ -1,163 +1,64 @@
 import AppKit
 import SwiftUI
 
-/// The main window: a source list of connected devices beside a detail pane
-/// for the selected one.
+/// The main window: a grouped `Form`, with connected devices on top of the
+/// app's own settings.
 ///
-/// Startup and extension preferences are not sections here. They belong to the
-/// app rather than to any device, so they live in the Settings window, and only
-/// a condition that actually blocks mounting is promoted into the detail pane.
+/// This replaced a hand-built card layout. The cards approximated what
+/// `.formStyle(.grouped)` already draws — inset, radius, row separators — but
+/// a few points off in every dimension, frozen at whatever looked right the
+/// day they were measured, and unable to follow macOS. The system's own
+/// grouping is both more familiar and less work to keep correct.
 struct ContentView: View {
     @ObservedObject var discoveryController: MTPDeviceDiscoveryController
     @ObservedObject var fileSystemController: FileSystemController
+    @ObservedObject var launchAtLoginController: LaunchAtLoginController
     let showDiagnostics: () -> Void
 
-    /// The `stableID` of the device the detail pane is showing.
-    @State private var selection: String?
+    /// Tracks a scan the user asked for, which is not the same thing as
+    /// `discoveryController.isScanning`. That flag also turns over on every
+    /// background reconcile — once a second while a device is mounted — so
+    /// driving a spinner from it flickers. This only follows the button.
+    @State private var isUserScanning = false
 
     var body: some View {
-        NavigationSplitView {
-            sidebar
-                .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 280)
-        } detail: {
-            detail
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .toolbar {
-            // Trailing, not `.navigation`: leading items land over the sidebar
-            // column, where they read as acting on the list rather than on the
-            // device the detail pane is showing.
-            ToolbarItemGroup(placement: .primaryAction) {
-                deviceActions
-
-                Button {
-                    Task { await discoveryController.refresh() }
-                } label: {
-                    Label("Scan", systemImage: "arrow.clockwise")
-                }
-                .disabled(discoveryController.isScanning)
-                .help("Scan for connected MTP devices")
+        Group {
+            // Without the extension nothing can mount, so a device list and a
+            // login-item row underneath would be decoration around the only
+            // thing worth doing. The blocked state takes the whole window.
+            if fileSystemController.extensionState.needsAttention {
+                extensionBlocker
+            } else {
+                form
             }
         }
-        .onAppear(perform: reconcileSelection)
-        .onChange(of: discoveryController.devices) { _, _ in reconcileSelection() }
+        // The hosting controller sizes the window from this view's ideal
+        // size. Without a stated ideal width that comes from the content, so
+        // the window jumped between 490 and 655 points as sections appeared.
+        // Pinning the ideal leaves height as the only thing that varies.
+        .frame(minWidth: 520, idealWidth: 580, maxWidth: .infinity)
     }
 
-    // MARK: - Sidebar
+    private var form: some View {
+        Form {
+            devicesSection
 
-    private var sidebar: some View {
-        List(selection: $selection) {
-            Section("Devices") {
-                ForEach(discoveryController.devices) { device in
-                    deviceRow(device)
-                        .tag(device.stableID)
-                }
+            // Setup is a once-per-installation affair, so in the steady state
+            // this window is only the devices section. Startup earns its place
+            // back while the login item is off; the extension does not appear
+            // here at all, because when it needs attention it owns the window.
+            if launchAtLoginController.needsAttention {
+                StartupSection(controller: launchAtLoginController)
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            extensionStatusBar
-        }
+        .formStyle(.grouped)
+        // A grouped form stops right under its last footer, which reads as
+        // cramped against the bottom of a window this short.
+        .contentMargins(.bottom, 14, for: .scrollContent)
     }
 
-    @ViewBuilder
-    private func deviceRow(_ device: MTPDeviceDescriptor) -> some View {
-        let state = mountState(for: device)
-
-        HStack(spacing: 6) {
-            // An accent-tinted glyph vanishes against the accent-filled
-            // selection, so a selected row draws its icon in the same colour
-            // the selected label already uses.
-            Image(systemName: "iphone")
-                .foregroundStyle(iconTint(for: device))
-
-            Text(device.displayName)
-                .lineLimit(1)
-                .truncationMode(.middle)
-
-            Spacer(minLength: 0)
-
-            if state.isBusy {
-                ProgressView()
-                    .controlSize(.small)
-                    .scaleEffect(0.7)
-            } else if state.isMounted {
-                // Finder puts the eject affordance on the volume's own row.
-                Button {
-                    fileSystemController.unmount(device)
-                } label: {
-                    Image(systemName: "eject.fill")
-                }
-                .buttonStyle(.borderless)
-                .controlSize(.small)
-                .help("Eject \(device.displayName)")
-            }
-        }
-    }
-
-    private func iconTint(for device: MTPDeviceDescriptor) -> Color {
-        if selection == device.stableID { return .white }
-        return device.availability == .ready ? .accentColor : .orange
-    }
-
-    private var extensionStatusBar: some View {
-        HStack(spacing: 6) {
-            Circle()
-                .fill(extensionStatus.tint)
-                .frame(width: 7, height: 7)
-
-            Text(extensionStatus.label)
-                .font(.caption)
-                .foregroundStyle(extensionStatus.isHealthy ? AnyShapeStyle(.secondary)
-                                                           : AnyShapeStyle(Color.orange))
-                .lineLimit(1)
-
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
-    }
-
-    // MARK: - Detail
-
-    @ViewBuilder
-    private var detail: some View {
-        if fileSystemController.extensionState.needsAttention {
-            extensionSetupView
-        } else if let errorMessage = discoveryController.errorMessage {
-            discoveryFailureView(errorMessage)
-        } else if discoveryController.devices.isEmpty {
-            noDeviceView
-        } else if let device = selectedDevice {
-            DeviceDetailView(
-                device: device,
-                mountState: mountState(for: device),
-                operationError: fileSystemController.operationErrors[device.stableID]
-            )
-        } else {
-            ContentUnavailableView(
-                "No Device Selected",
-                systemImage: "iphone",
-                description: Text("Choose a device in the sidebar.")
-            )
-        }
-    }
-
-    private var noDeviceView: some View {
-        ContentUnavailableView {
-            Label("No Device Connected", systemImage: "cable.connector")
-        } description: {
-            Text("Connect a device over USB, unlock it, then choose File Transfer in its USB settings.")
-        } actions: {
-            Button("Scan Again") {
-                Task { await discoveryController.refresh() }
-            }
-            .disabled(discoveryController.isScanning)
-        }
-    }
-
-    private var extensionSetupView: some View {
+    /// The whole window, when macOS will not let anything mount.
+    private var extensionBlocker: some View {
         ContentUnavailableView {
             Label {
                 Text(extensionHeadline)
@@ -166,7 +67,11 @@ struct ContentView: View {
                     .foregroundStyle(.orange)
             }
         } description: {
-            Text(fileSystemController.extensionState.message)
+            // The suggestion replaces the state message rather than following
+            // it: "installed but disabled in System Settings" only restates
+            // the headline above it.
+            Text(fileSystemController.extensionState.recoverySuggestion
+                 ?? fileSystemController.extensionState.message)
         } actions: {
             // Without `fixedSize`, ContentUnavailableView squeezes the row to
             // its description width and truncates the longer button's title.
@@ -182,92 +87,7 @@ struct ContentView: View {
             }
             .fixedSize()
         }
-    }
-
-    private func discoveryFailureView(_ message: String) -> some View {
-        ContentUnavailableView {
-            Label {
-                Text("Could Not Scan for Devices")
-            } icon: {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-            }
-        } description: {
-            Text(message)
-                .textSelection(.enabled)
-        } actions: {
-            HStack(spacing: 8) {
-                Button("Try Again") {
-                    Task { await discoveryController.refresh() }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(discoveryController.isScanning)
-
-                Button("Report a Problem…", action: showDiagnostics)
-            }
-            .fixedSize()
-        }
-    }
-
-    // MARK: - Toolbar actions
-
-    @ViewBuilder
-    private var deviceActions: some View {
-        let device = selectedDevice
-        let state = device.map(mountState(for:)) ?? .unmounted
-
-        Button {
-            if let device { fileSystemController.openInFinder(device) }
-        } label: {
-            Label("Open", systemImage: "folder")
-        }
-        .disabled(!state.isMounted)
-        .help("Open this device in Finder")
-
-        Button {
-            guard let device else { return }
-            if state.isMounted {
-                fileSystemController.unmount(device)
-            } else {
-                fileSystemController.mount(device)
-            }
-        } label: {
-            if state.isMounted {
-                Label("Eject", systemImage: "eject")
-            } else {
-                Label("Mount", systemImage: "arrow.down.to.line")
-            }
-        }
-        .disabled(!canMountOrEject(device, state: state))
-        .help(state.isMounted ? "Eject this device" : "Mount this device read-only")
-    }
-
-    private func canMountOrEject(_ device: MTPDeviceDescriptor?, state: DeviceMountState) -> Bool {
-        guard let device else { return false }
-        if state.isBusy { return false }
-        if state.isMounted { return true }
-        return device.availability == .ready
-            && fileSystemController.extensionState == .enabled
-            && !discoveryController.isScanning
-    }
-
-    // MARK: - Selection and state
-
-    private var selectedDevice: MTPDeviceDescriptor? {
-        guard let selection else { return nil }
-        return discoveryController.devices.first { $0.stableID == selection }
-    }
-
-    private func mountState(for device: MTPDeviceDescriptor) -> DeviceMountState {
-        fileSystemController.mountStates[device.stableID] ?? .unmounted
-    }
-
-    /// Keeps the selection on a device that is still connected, and selects the
-    /// first one as soon as any device appears.
-    private func reconcileSelection() {
-        let devices = discoveryController.devices
-        if let selection, devices.contains(where: { $0.stableID == selection }) { return }
-        selection = devices.first?.stableID
+        .frame(minHeight: 320)
     }
 
     private var extensionHeadline: String {
@@ -279,232 +99,312 @@ struct ContentView: View {
         }
     }
 
-    private var extensionStatus: (tint: Color, label: String, isHealthy: Bool) {
-        switch fileSystemController.extensionState {
-        case .checking: (.secondary, "Checking extension…", true)
-        case .enabled: (.green, "Extension enabled", true)
-        case .disabled: (.orange, "Extension disabled", false)
-        case .notInstalled: (.orange, "Extension not installed", false)
-        case .failed: (.orange, "Extension check failed", false)
-        }
-    }
-}
+    // MARK: - Devices
 
-// MARK: - Device detail
-
-/// The per-device pane: identity, one capacity bar per storage, and the facts
-/// that used to be crammed into the sidebar row as caption text.
-private struct DeviceDetailView: View {
-    let device: MTPDeviceDescriptor
-    let mountState: DeviceMountState
-    let operationError: String?
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                header
-
-                if device.storages.isEmpty {
-                    Text("This device reported no storages. Unlock it and confirm File Transfer mode.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 18)
-                } else {
-                    VStack(alignment: .leading, spacing: 14) {
-                        ForEach(device.storages, id: \.id) { storage in
-                            StorageCapacityView(storage: storage, isMounted: mountState.isMounted)
-                        }
-                    }
-                    .padding(.top, 18)
+    @ViewBuilder
+    private var devicesSection: some View {
+        Section {
+            if let errorMessage = discoveryController.errorMessage {
+                Label {
+                    Text(errorMessage)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
                 }
 
-                Divider()
-                    .padding(.vertical, 16)
+                HStack(spacing: 8) {
+                    Button("Try Again", action: scanForDevices)
+                        .disabled(isUserScanning)
 
-                infoGrid
+                    if isUserScanning {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
 
-                if case .failed(let message) = mountState {
-                    detailMessage(message, tint: .red)
-                } else if let operationError {
-                    detailMessage(operationError, tint: .red)
-                } else if let statusDetail = device.statusDetail {
-                    detailMessage(
-                        statusDetail,
-                        tint: device.availability == .ready ? .secondary : .orange
+                    Button("Report a Problem…", action: showDiagnostics)
+                    Spacer()
+                }
+            } else if discoveryController.devices.isEmpty {
+                Text("No device connected")
+                    .foregroundStyle(.secondary)
+
+                // The only moment a manual scan helps: something is plugged in
+                // but discovery has not seen it. Everywhere else the hotplug
+                // watcher and the timed reconcile have it covered, which is
+                // why this is not a permanent toolbar button.
+                HStack(spacing: 8) {
+                    Button("Scan Again", action: scanForDevices)
+                        .disabled(isUserScanning)
+
+                    if isUserScanning {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+
+                    Spacer()
+                }
+            } else {
+                ForEach(discoveryController.devices) { device in
+                    DeviceRow(
+                        device: device,
+                        state: mountState(for: device),
+                        operationError: fileSystemController.operationErrors[device.stableID],
+                        canMount: canMountOrEject(device, state: mountState(for: device)),
+                        open: { fileSystemController.openInFinder(device) },
+                        mount: { fileSystemController.mount(device) },
+                        eject: { fileSystemController.unmount(device) }
                     )
                 }
             }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        } footer: {
+            Text(devicesFooter)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private var header: some View {
-        HStack(spacing: 14) {
-            Image(systemName: "iphone")
-                .font(.system(size: 42, weight: .light))
-                .foregroundStyle(mountState.isMounted ? Color.accentColor : Color.secondary)
-                .frame(width: 52)
+    private var devicesFooter: String {
+        if discoveryController.errorMessage != nil {
+            return "Discovery could not open the USB subsystem. Collecting diagnostics records what libmtp reported."
+        }
+        if discoveryController.devices.isEmpty {
+            return "Connect a device over USB, unlock it, then choose File Transfer in its USB settings."
+        }
+        return "Devices are mounted read-only. Ejecting here is the same as ejecting in Finder."
+    }
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(device.displayName)
-                    .font(.title2.weight(.semibold))
+    // MARK: - State
 
-                HStack(spacing: 6) {
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+    private func scanForDevices() {
+        guard !isUserScanning else { return }
+        isUserScanning = true
+        Task {
+            let start = ContinuousClock.now
+            await discoveryController.refresh()
 
-                    if mountState.isBusy {
-                        ProgressView()
-                            .controlSize(.small)
-                            .scaleEffect(0.7)
-                    }
-                }
+            // A scan can return almost immediately — `refresh()` returns at
+            // once if one is already in flight — and a spinner that appears
+            // and vanishes within a frame reads as a glitch rather than as
+            // progress. Hold it long enough to be seen.
+            let elapsed = ContinuousClock.now - start
+            if elapsed < Self.minimumScanFeedback {
+                try? await Task.sleep(for: Self.minimumScanFeedback - elapsed)
             }
+
+            isUserScanning = false
         }
     }
 
-    private var infoGrid: some View {
-        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 26, verticalSpacing: 7) {
-            GridRow {
-                infoCell("Manufacturer", value: manufacturer)
-                infoCell("Connection", value: "USB")
-            }
-            GridRow {
-                infoCell("Serial Number", value: device.serialNumber ?? "—", monospaced: true)
-                infoCell("Access", value: "Read-only")
-            }
-            GridRow {
-                infoCell("Mount Point", value: mountPointText, monospaced: mountState.isMounted)
-                infoCell("Storages", value: "\(device.storages.count)")
-            }
-        }
+    private static let minimumScanFeedback = Duration.milliseconds(500)
+
+    private func canMountOrEject(_ device: MTPDeviceDescriptor?, state: DeviceMountState) -> Bool {
+        guard let device else { return false }
+        if state.isBusy { return false }
+        if state.isMounted { return true }
+        return device.availability == .ready
+            && fileSystemController.extensionState == .enabled
+            && !discoveryController.isScanning
     }
 
-    private func infoCell(_ label: String, value: String, monospaced: Bool = false) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 9) {
-            Text("\(label):")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(width: 92, alignment: .trailing)
-
-            Text(value)
-                .font(monospaced ? .caption.monospaced() : .caption)
-                .textSelection(.enabled)
-                .lineLimit(1)
-                .truncationMode(.middle)
-
-            Spacer(minLength: 0)
-        }
-    }
-
-    private func detailMessage(_ message: String, tint: Color) -> some View {
-        Text(message)
-            .font(.caption)
-            .foregroundStyle(tint)
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.top, 14)
-    }
-
-    private var manufacturer: String {
-        let trimmed = device.manufacturer.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "Unknown" : trimmed
-    }
-
-    private var subtitle: String {
-        let status: String
-        switch mountState {
-        case .unmounted:
-            status = device.availability == .ready ? "Not mounted" : "Unavailable"
-        case .mounting:
-            status = "Mounting…"
-        case .mounted:
-            status = "Mounted read-only"
-        case .unmounting:
-            status = "Ejecting…"
-        case .failed:
-            status = "Mount failed"
-        }
-        return "\(manufacturer) · MTP over USB · \(status)"
-    }
-
-    private var mountPointText: String {
-        mountState.mountURL?.path ?? "—"
+    private func mountState(for device: MTPDeviceDescriptor) -> DeviceMountState {
+        fileSystemController.mountStates[device.stableID] ?? .unmounted
     }
 }
 
-// MARK: - Capacity bar
+// MARK: - Device row
 
-/// Disk Utility's capacity bar: a used/free split with a legend underneath.
-private struct StorageCapacityView: View {
-    let storage: MTPStorageDescriptor
-    let isMounted: Bool
+/// One device, shaped like every other row in the window: what it is on the
+/// left, what you can do about it on the right — the same arrangement as
+/// "Open at login" and its buttons.
+private struct DeviceRow: View {
+    let device: MTPDeviceDescriptor
+    let state: DeviceMountState
+    let operationError: String?
+    let canMount: Bool
+    let open: () -> Void
+    let mount: () -> Void
+    let eject: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(storage.name)
-                    .font(.subheadline)
+        LabeledContent {
+            actions
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(device.displayName)
+
+                // The mount point when there is one, and what is standing in
+                // the way when there is not. Truncated at the head so the
+                // device-specific tail of the path stays readable.
+                Text(subtitle.text)
+                    .font(.callout)
+                    .foregroundStyle(subtitle.isProblem ? AnyShapeStyle(Color.orange)
+                                                        : AnyShapeStyle(.secondary))
                     .lineLimit(1)
-
-                Spacer(minLength: 0)
-
-                Text(Self.bytes(storage.capacityBytes))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .truncationMode(.head)
+                    .textSelection(.enabled)
+                    .help(subtitle.text)
             }
+        }
+    }
 
-            GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(.quaternary)
+    @ViewBuilder
+    private var actions: some View {
+        HStack(spacing: 8) {
+            if state.isBusy {
+                ProgressView()
+                    .controlSize(.small)
+            } else if state.isMounted {
+                Button("Open in Finder", action: open)
 
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(usedTint)
-                        .frame(width: geometry.size.width * usedFraction)
+                Button(action: eject) {
+                    Image(systemName: "eject")
+                }
+                .help("Eject \(device.displayName)")
+            } else {
+                Button("Mount", action: mount)
+                    .disabled(!canMount)
+                    .help("Mount this device read-only")
+            }
+        }
+    }
+
+    private var subtitle: (text: String, isProblem: Bool) {
+        if let operationError {
+            return (operationError, true)
+        }
+        switch state {
+        case .mounted(let url):
+            return (url.path, false)
+        case .failed(let message):
+            return (message, true)
+        case .mounting:
+            return ("Mounting…", false)
+        case .unmounting:
+            return ("Ejecting…", false)
+        case .unmounted:
+            if device.availability == .ready {
+                return ("Ready to mount", false)
+            }
+            return (device.statusDetail ?? "Unavailable", true)
+        }
+    }
+}
+
+// MARK: - Shared settings sections
+
+/// Whether the app starts with the user's session.
+struct StartupSection: View {
+    @ObservedObject var controller: LaunchAtLoginController
+
+    var body: some View {
+        Section {
+            LabeledContent("Open at login") {
+                HStack(spacing: 8) {
+                    Text(controller.needsAttention ? "Off" : "On")
+                        .foregroundStyle(.secondary)
+
+                    // There is deliberately no switch here: turning the login
+                    // item off is the user's to do in System Settings, and
+                    // `register()` cannot undo it.
+                    if controller.canEnable {
+                        Button("Turn On") {
+                            controller.enableAtLogin()
+                        }
+                        .disabled(controller.isChanging)
+                    }
+
+                    Button("Login Items…") {
+                        controller.openSystemSettings()
+                    }
+
+                    if controller.isChanging {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
                 }
             }
-            .frame(height: 18)
 
-            HStack(spacing: 16) {
-                legend(usedTint, "\(Self.bytes(usedBytes)) used")
-                legend(Color.secondary.opacity(0.35), "\(Self.bytes(storage.freeBytes)) free")
-                Spacer(minLength: 0)
+            if let errorMessage = controller.errorMessage {
+                Text(errorMessage)
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if !controller.canEnable {
+                    HStack {
+                        Button("Try Again") {
+                            controller.retryRegistration()
+                        }
+                        .disabled(controller.isChanging)
+                        Spacer()
+                    }
+                }
+            }
+        } header: {
+            Text("Startup")
+        } footer: {
+            Text(controller.statusMessage)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// Whether macOS will let the file system module mount anything.
+struct FileSystemExtensionSection: View {
+    @ObservedObject var controller: FileSystemController
+
+    var body: some View {
+        Section {
+            Label {
+                Text(controller.extensionState.message)
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: controller.extensionState.needsAttention
+                      ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                    .foregroundStyle(controller.extensionState.needsAttention
+                                     ? Color.orange : Color.green)
+            }
+
+            HStack(spacing: 8) {
+                Button("Open Settings…") {
+                    controller.openFileSystemExtensionSettings()
+                }
+                Button("Check Again") {
+                    Task { await controller.refresh() }
+                }
+                Spacer()
+            }
+        } header: {
+            Text("File System Extension")
+        } footer: {
+            Text("Mac MTP mounts devices read-only. macOS must have the extension enabled before any device can be mounted.")
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// Version and a way to report a problem.
+struct AboutSection: View {
+    let showDiagnostics: () -> Void
+
+    var body: some View {
+        Section {
+            LabeledContent("Version", value: Self.versionString)
+
+            HStack {
+                Button("Report a Problem…", action: showDiagnostics)
+                Spacer()
             }
         }
     }
 
-    private func legend(_ tint: Color, _ text: String) -> some View {
-        HStack(spacing: 5) {
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(tint)
-                .frame(width: 7, height: 7)
-
-            Text(text)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private var usedTint: Color {
-        isMounted ? .accentColor : .secondary
-    }
-
-    private var usedBytes: UInt64 {
-        storage.capacityBytes > storage.freeBytes
-            ? storage.capacityBytes - storage.freeBytes
-            : 0
-    }
-
-    private var usedFraction: Double {
-        guard storage.capacityBytes > 0 else { return 0 }
-        return min(1, Double(usedBytes) / Double(storage.capacityBytes))
-    }
-
-    private static func bytes(_ value: UInt64) -> String {
-        ByteCountFormatter.string(fromByteCount: Int64(clamping: value), countStyle: .file)
+    private static var versionString: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "—"
+        let build = info?["CFBundleVersion"] as? String ?? "—"
+        return "\(short) (\(build))"
     }
 }
 
