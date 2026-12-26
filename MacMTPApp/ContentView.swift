@@ -158,7 +158,7 @@ struct ContentView: View {
                         state: mountState(for: device),
                         operationError: fileSystemController.operationErrors[device.stableID],
                         canMount: canMountOrEject(device, state: mountState(for: device)),
-                        open: { fileSystemController.openInFinder(device) },
+                        open: { fileSystemController.openFinder() },
                         mount: { fileSystemController.mount(device) },
                         eject: { fileSystemController.unmount(device) }
                     )
@@ -327,7 +327,7 @@ private struct DeviceRow: View {
                 ProgressView()
                     .controlSize(.small)
             } else if state.isMounted {
-                Button("Open in Finder", action: open)
+                Button("Open Finder", action: open)
 
                 Button(action: eject) {
                     Image(systemName: "eject.fill")

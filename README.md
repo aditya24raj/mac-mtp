@@ -81,7 +81,7 @@ provisioning.
 4. Connect and unlock an Android device, choose **File Transfer / Android
    Auto**, and close other software that may own the MTP session.
 5. Open `/Applications/Mac MTP.app`, wait for the device to become ready, and
-   choose **Mount**. The device row then provides **Open in Finder** and
+   choose **Mount**. The device row then provides **Open Finder** and
    **Unmount** actions.
 
 Multiple devices can remain mounted together, and connecting another phone

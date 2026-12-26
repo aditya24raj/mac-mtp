@@ -290,26 +290,32 @@ final class FileSystemController: ObservableObject {
         }
     }
 
-    func openInFinder(_ device: MTPDeviceDescriptor) {
-        guard let mountURL = deviceRecords[device.stableID]?.kernelMount else { return }
-
-        // Opening the mount URL directly asks the sandboxed app to access the
-        // volume and macOS denies it. Finder does have access, so ask Finder to
-        // reveal a known child instead. Its containing window is then the MTP
-        // volume itself, rather than the mount's hidden /Volumes parent.
-        let target = device.storages.first.map {
-            mountURL.appendingPathComponent($0.name, isDirectory: true)
-        } ?? mountURL
-        workspace.activateFileViewerSelecting([target])
+    /// Brings Finder forward without navigating to a device. With no window
+    /// open, Finder answers the reopen event with its default one, where the
+    /// phone is listed under Locations.
+    func openFinder() {
+        guard let finderURL = workspace.urlForApplication(
+            withBundleIdentifier: "com.apple.finder"
+        ) else {
+            AppLog.mount.error("Could not locate Finder.")
+            return
+        }
+        workspace.openApplication(at: finderURL, configuration: .init()) { _, error in
+            if let error {
+                AppLog.mount.error(
+                    "Could not open Finder: \(error.localizedDescription, privacy: .public)"
+                )
+            }
+        }
     }
 
     /// The mount helper mounts through `mount(8)` directly (see
     /// `MacMTPMountHelper`), bypassing `diskutil`'s own mount path. Without a
     /// nudge, DiskArbitration never notices the new volume on its own, so it
     /// never gets a desktop icon or a Computer sidebar entry until something
-    /// happens to resolve the mount path — such as "Open in Finder". Asking
-    /// DiskArbitration to describe the volume forces that resolution without
-    /// asking Finder to activate or open a window.
+    /// happens to resolve the mount path. Asking DiskArbitration to describe the
+    /// volume forces that resolution without asking Finder to activate or open a
+    /// window.
     private func nudgeDiskArbitration(for mountURL: URL) {
         guard let session = DASessionCreate(kCFAllocatorDefault) else {
             AppLog.mount.error("Could not create a DiskArbitration session.")
