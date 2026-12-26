@@ -30,7 +30,8 @@ change the stable device identity.
 Each mounted device exposes its MTP storage roots at the filesystem root. MTP
 items keep path-based identities because Android responders may renumber or
 reuse object handles during a connection. Handles are session-local lookup
-data and are verified before reads.
+data, verified before a read and rechecked at least every second while a file
+is being read.
 
 The extension implements activation, lookup, complete directory enumeration,
 attributes, open/close, and ranged reads. It reports read-only mount options

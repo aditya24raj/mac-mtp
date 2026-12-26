@@ -104,33 +104,127 @@ final class LibMTPBackend: MTPReadOnlyBackend, @unchecked Sendable {
         let requestedLength = UInt32(
             min(UInt64(length), remaining, UInt64(UInt32.max))
         )
-        let handle = try await resolveVerifiedHandle(for: id, expecting: requestedItem)
 
-        return try await session.perform { device in
-            var bytes: UnsafeMutablePointer<UInt8>?
-            var received: UInt32 = 0
-            let result = LIBMTP_GetPartialObject(
-                device,
-                handle,
-                offset,
-                requestedLength,
-                &bytes,
-                &received
+        for attempt in 0..<2 {
+            guard let handle = try await resolveHandle(for: id) else {
+                if attempt == 0, let parent = id.parent {
+                    listings.remove(parent)
+                    continue
+                }
+                throw MTPBackendError.itemNotFound(id)
+            }
+            if let data = try await readRange(
+                of: requestedItem, handle: handle, offset: offset, length: requestedLength
+            ) {
+                return data
+            }
+
+            Self.logger.notice(
+                "Handle \(handle) no longer names the expected item; re-listing its folder"
             )
-            guard result == 0, received <= requestedLength else {
-                if let bytes { LIBMTP_FreeMemory(bytes) }
-                throw MTPBackendError.operationFailed(
-                    MTPDeviceSession.errorDetail(from: device)
-                        ?? "libmtp could not read a range from \(id)."
-                )
+            if let parent = id.parent {
+                listings.remove(parent)
             }
-            guard let bytes, received > 0 else {
-                if let bytes { LIBMTP_FreeMemory(bytes) }
-                return Data()
-            }
-            defer { LIBMTP_FreeMemory(bytes) }
-            return Data(bytes: bytes, count: Int(received))
         }
+        throw MTPBackendError.itemNotFound(id)
+    }
+
+    /// Reads one range, or returns nil if the handle no longer names `item`.
+    ///
+    /// The check and the read share one turn on the USB queue. macOS queues
+    /// many ranges of a file at once, so a check made in its own turn was
+    /// repeated by every one of them and was old before its read ran.
+    private func readRange(
+        of item: MTPItem,
+        handle: UInt32,
+        offset: UInt64,
+        length: UInt32
+    ) async throws -> Data? {
+        let queued = DispatchTime.now()
+        return try await session.perform(in: .fileRead) { [listings] device in
+            let started = DispatchTime.now()
+            // A reassigned handle most likely shows up as an error or a short
+            // range; either one discards the trust and falls through to a
+            // check and a second read.
+            if listings.verifiedHandle(for: item) == handle {
+                let data = try? Self.partialObject(
+                    handle: handle, id: item.id, offset: offset, length: length, device: device
+                )
+                if let data, data.count == Int(length) {
+                    Self.logRead(data, offset, length, queued, started, checked: nil)
+                    return data
+                }
+                listings.forgetVerifiedHandle(for: item.id)
+                Self.logger.notice("A read from a recently verified handle failed; checking it again")
+            }
+
+            let checkedAt = ContinuousClock.now
+            guard Self.handle(handle, stillNames: item, device: device) else { return nil }
+            listings.recordVerified(handle, for: item, at: checkedAt)
+            let checked = DispatchTime.now()
+            let data = try Self.partialObject(
+                handle: handle, id: item.id, offset: offset, length: length, device: device
+            )
+            Self.logRead(data, offset, length, queued, started, checked: checked)
+            return data
+        }
+    }
+
+    /// `checked` is when the handle check finished, or nil if a recent one was
+    /// reused.
+    private static func logRead(
+        _ data: Data,
+        _ offset: UInt64,
+        _ length: UInt32,
+        _ queued: DispatchTime,
+        _ started: DispatchTime,
+        checked: DispatchTime?
+    ) {
+        let finished = DispatchTime.now()
+        FSKitLog.fetch.debug(
+            """
+            read offset=\(offset) requested=\(length) received=\(data.count) \
+            reused=\(checked == nil) \
+            verify=\((checked ?? started).milliseconds(since: started))ms \
+            wait=\(started.milliseconds(since: queued))ms \
+            usb=\(finished.milliseconds(since: checked ?? started))ms
+            """
+        )
+    }
+
+    private static func handle(
+        _ handle: UInt32,
+        stillNames item: MTPItem,
+        device: UnsafeMutablePointer<LIBMTP_mtpdevice_t>
+    ) -> Bool {
+        guard let file = LIBMTP_Get_Filemetadata(device, handle) else {
+            LIBMTP_Clear_Errorstack(device)
+            return false
+        }
+        defer { LIBMTP_destroy_file_t(file) }
+        guard file.pointee.filename.map({ String(cString: $0) }) == item.name else { return false }
+        return item.size == nil || file.pointee.filesize == item.size
+    }
+
+    private static func partialObject(
+        handle: UInt32,
+        id: MTPItemID,
+        offset: UInt64,
+        length: UInt32,
+        device: UnsafeMutablePointer<LIBMTP_mtpdevice_t>
+    ) throws -> Data {
+        var bytes: UnsafeMutablePointer<UInt8>?
+        var received: UInt32 = 0
+        let result = LIBMTP_GetPartialObject(device, handle, offset, length, &bytes, &received)
+        defer { if let bytes { LIBMTP_FreeMemory(bytes) } }
+        guard result == 0, received <= length else {
+            throw MTPBackendError.operationFailed(
+                MTPDeviceSession.errorDetail(from: device)
+                    ?? "libmtp could not read a range from \(id)."
+            )
+        }
+        guard let bytes, received > 0 else { return Data() }
+        return Data(bytes: bytes, count: Int(received))
     }
 
     // MARK: - Listing and handle resolution
@@ -287,46 +381,6 @@ final class LibMTPBackend: MTPReadOnlyBackend, @unchecked Sendable {
     private func resolveHandle(for id: MTPItemID) async throws -> UInt32? {
         guard let parent = id.parent, let name = id.name else { return nil }
         return try await listing(of: parent).handlesByName[name]
-    }
-
-    /// Resolves a handle and confirms it still names the expected item,
-    /// re-listing the parent once if it does not.
-    private func resolveVerifiedHandle(
-        for id: MTPItemID,
-        expecting expected: MTPItem
-    ) async throws -> UInt32 {
-        for attempt in 0..<2 {
-            guard let handle = try await resolveHandle(for: id) else {
-                if attempt == 0, let parent = id.parent {
-                    listings.remove(parent)
-                    continue
-                }
-                throw MTPBackendError.itemNotFound(id)
-            }
-
-            let matches = try await session.perform { device -> Bool in
-                guard let file = LIBMTP_Get_Filemetadata(device, handle) else {
-                    LIBMTP_Clear_Errorstack(device)
-                    return false
-                }
-                defer { LIBMTP_destroy_file_t(file) }
-                let name = file.pointee.filename.map { String(cString: $0) }
-                guard name == expected.name else { return false }
-                guard let expectedSize = expected.size else { return true }
-                return file.pointee.filesize == expectedSize
-            }
-            if matches {
-                return handle
-            }
-
-            Self.logger.notice(
-                "Handle \(handle) no longer names the expected item; re-listing its folder"
-            )
-            if let parent = id.parent {
-                listings.remove(parent)
-            }
-        }
-        throw MTPBackendError.itemNotFound(id)
     }
 
     // MARK: - Folder reads

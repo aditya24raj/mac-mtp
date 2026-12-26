@@ -83,6 +83,13 @@ final class MTPFolderCache: @unchecked Sendable {
     private let lock = NSLock()
     private var listingsByFolder: [MTPItemID: MTPDirectoryListing] = [:]
     private var readsInFlight: [MTPItemID: Task<MTPDirectoryListing, Error>] = [:]
+    private var verifiedHandles: [MTPItemID: VerifiedHandle] = [:]
+
+    private struct VerifiedHandle {
+        let handle: UInt32
+        let size: UInt64?
+        let verifiedAt: ContinuousClock.Instant
+    }
 
     func listing(for folder: MTPItemID) -> MTPDirectoryListing? {
         lock.withLock { listingsByFolder[folder] }
@@ -113,6 +120,57 @@ final class MTPFolderCache: @unchecked Sendable {
     }
 
     func removeAll() {
-        lock.withLock { listingsByFolder.removeAll() }
+        lock.withLock {
+            listingsByFolder.removeAll()
+            verifiedHandles.removeAll()
+        }
+    }
+
+    // MARK: - Recently verified handles
+
+    /// A handle the device confirmed for this item within the trust window.
+    ///
+    /// Android can reassign a handle to a different object mid-connection, so
+    /// the trust is short, is never extended by use, and holds only while the
+    /// current listing still maps the name to the same handle.
+    func verifiedHandle(for item: MTPItem, now: ContinuousClock.Instant = .now) -> UInt32? {
+        lock.withLock {
+            guard let verified = verifiedHandles[item.id],
+                  now - verified.verifiedAt < MTPTuning.handleTrustWindow,
+                  verified.size == item.size,
+                  listedHandle(for: item.id) == verified.handle
+            else { return nil }
+            return verified.handle
+        }
+    }
+
+    /// `verifiedAt` is when the check was sent, not when its answer arrived.
+    func recordVerified(
+        _ handle: UInt32,
+        for item: MTPItem,
+        at verifiedAt: ContinuousClock.Instant = .now
+    ) {
+        lock.withLock {
+            // Reading a folder of photos touches each file once; without this
+            // the table would keep an entry for every one of them.
+            verifiedHandles = verifiedHandles.filter {
+                verifiedAt - $0.value.verifiedAt < MTPTuning.handleTrustWindow
+            }
+            verifiedHandles[item.id] = VerifiedHandle(
+                handle: handle,
+                size: item.size,
+                verifiedAt: verifiedAt
+            )
+        }
+    }
+
+    func forgetVerifiedHandle(for id: MTPItemID) {
+        _ = lock.withLock { verifiedHandles.removeValue(forKey: id) }
+    }
+
+    /// Must be called with the lock held.
+    private func listedHandle(for id: MTPItemID) -> UInt32? {
+        guard let parent = id.parent, let name = id.name else { return nil }
+        return listingsByFolder[parent]?.handlesByName[name]
     }
 }

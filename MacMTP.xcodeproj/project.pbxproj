@@ -31,6 +31,7 @@
 		BE0000000000000000000041 /* MTPDeviceSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000041 /* MTPDeviceSession.swift */; };
 		BE0000000000000000000060 /* MTPTuning.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000060 /* MTPTuning.swift */; };
 		BE0000000000000000000070 /* MTPFolderCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000070 /* MTPFolderCache.swift */; };
+		BE0000000000000000000072 /* MTPWorkQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000072 /* MTPWorkQueue.swift */; };
 		BE0000000000000000000071 /* LibMTPBulkMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000071 /* LibMTPBulkMetadata.swift */; };
 		BS0000000000000000000004 /* MTPDeviceDescriptor.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000002 /* MTPDeviceDescriptor.swift */; };
 		BS0000000000000000000005 /* MTPDeviceDescriptor.swift in Sources */ = {isa = PBXBuildFile; fileRef = S10000000000000000000002 /* MTPDeviceDescriptor.swift */; };
@@ -52,6 +53,7 @@
 		BT0000000000000000000016 /* MTPDeviceDescriptorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000003 /* MTPDeviceDescriptorTests.swift */; };
 		BT0000000000000000000017 /* MTPMetadataCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000016 /* MTPMetadataCache.swift */; };
 		BT0000000000000000000018 /* MTPMetadataCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000004 /* MTPMetadataCacheTests.swift */; };
+		BT0000000000000000000097 /* MTPWorkQueueTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000096 /* MTPWorkQueueTests.swift */; };
 		BT0000000000000000000042 /* ReadPerformanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000042 /* ReadPerformanceTests.swift */; };
 		BT0000000000000000000060 /* MTPTuning.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000060 /* MTPTuning.swift */; };
 		BT0000000000000000000074 /* DiagnosticsCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000036 /* DiagnosticsCommand.swift */; };
@@ -65,6 +67,7 @@
 		BT0000000000000000000091 /* MTPMountTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = R10000000000000000000009 /* MTPMountTable.swift */; };
 		BT0000000000000000000092 /* MTPMountLifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000090 /* MTPMountLifecycleTests.swift */; };
 		BT0000000000000000000093 /* MTPFolderCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000070 /* MTPFolderCache.swift */; };
+		BT0000000000000000000096 /* MTPWorkQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000072 /* MTPWorkQueue.swift */; };
 		BV0000000000000000000001 /* libmtp.9.dylib in Embed Libraries */ = {isa = PBXBuildFile; fileRef = V10000000000000000000001 /* libmtp.9.dylib */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		BV0000000000000000000002 /* libusb-1.0.0.dylib in Embed Libraries */ = {isa = PBXBuildFile; fileRef = V10000000000000000000002 /* libusb-1.0.0.dylib */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		BV0000000000000000000003 /* licenses in Resources */ = {isa = PBXBuildFile; fileRef = V10000000000000000000003 /* licenses */; };
@@ -150,6 +153,7 @@
 		E10000000000000000000042 /* ReadPerformanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadPerformanceTests.swift; sourceTree = "<group>"; };
 		E10000000000000000000060 /* MTPTuning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPTuning.swift; sourceTree = "<group>"; };
 		E10000000000000000000070 /* MTPFolderCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPFolderCache.swift; sourceTree = "<group>"; };
+		E10000000000000000000072 /* MTPWorkQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPWorkQueue.swift; sourceTree = "<group>"; };
 		E10000000000000000000071 /* LibMTPBulkMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibMTPBulkMetadata.swift; sourceTree = "<group>"; };
 		F10000000000000000000003 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
 		F10000000000000000000004 /* ImageIO.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ImageIO.framework; path = System/Library/Frameworks/ImageIO.framework; sourceTree = SDKROOT; };
@@ -176,6 +180,7 @@
 		T10000000000000000000001 /* ReadOnlyBackendTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadOnlyBackendTests.swift; sourceTree = "<group>"; };
 		T10000000000000000000003 /* MTPDeviceDescriptorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceDescriptorTests.swift; sourceTree = "<group>"; };
 		T10000000000000000000004 /* MTPMetadataCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPMetadataCacheTests.swift; sourceTree = "<group>"; };
+		T10000000000000000000096 /* MTPWorkQueueTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPWorkQueueTests.swift; sourceTree = "<group>"; };
 		T10000000000000000000010 /* DiagnosticsCommandTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsCommandTests.swift; sourceTree = "<group>"; };
 		T10000000000000000000012 /* MTPVolumeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPVolumeTests.swift; sourceTree = "<group>"; };
 		T10000000000000000000090 /* MTPMountLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPMountLifecycleTests.swift; sourceTree = "<group>"; };
@@ -284,6 +289,7 @@
 				E10000000000000000000013 /* MTPReadOnlyBackend.swift */,
 				E10000000000000000000015 /* LibMTPBackend.swift */,
 				E10000000000000000000070 /* MTPFolderCache.swift */,
+				E10000000000000000000072 /* MTPWorkQueue.swift */,
 				E10000000000000000000071 /* LibMTPBulkMetadata.swift */,
 				E10000000000000000000060 /* MTPTuning.swift */,
 				E10000000000000000000041 /* MTPDeviceSession.swift */,
@@ -303,6 +309,7 @@
 				E10000000000000000000042 /* ReadPerformanceTests.swift */,
 				T10000000000000000000003 /* MTPDeviceDescriptorTests.swift */,
 				T10000000000000000000004 /* MTPMetadataCacheTests.swift */,
+				T10000000000000000000096 /* MTPWorkQueueTests.swift */,
 			);
 			path = MacMTPTests;
 			sourceTree = "<group>";
@@ -542,6 +549,7 @@
 				BE0000000000000000000008 /* MTPReadOnlyBackend.swift in Sources */,
 				BE0000000000000000000014 /* LibMTPBackend.swift in Sources */,
 				BE0000000000000000000070 /* MTPFolderCache.swift in Sources */,
+				BE0000000000000000000072 /* MTPWorkQueue.swift in Sources */,
 				BE0000000000000000000071 /* LibMTPBulkMetadata.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -559,12 +567,14 @@
 				BT0000000000000000000094 /* LibMTPDeviceDiscovery.swift in Sources */,
 				BT0000000000000000000095 /* MTPMultiDeviceTests.swift in Sources */,
 				BT0000000000000000000093 /* MTPFolderCache.swift in Sources */,
+				BT0000000000000000000096 /* MTPWorkQueue.swift in Sources */,
 				BT0000000000000000000082 /* MTPFSItem.swift in Sources */,
 				BT0000000000000000000083 /* MTPVolumeTests.swift in Sources */,
 				BS0000000000000000000009 /* MTPDeviceRegistry.swift in Sources */,
 				BT0000000000000000000001 /* ReadOnlyBackendTests.swift in Sources */,
 				BT0000000000000000000016 /* MTPDeviceDescriptorTests.swift in Sources */,
 				BT0000000000000000000018 /* MTPMetadataCacheTests.swift in Sources */,
+				BT0000000000000000000097 /* MTPWorkQueueTests.swift in Sources */,
 				BT0000000000000000000013 /* FSKitLog.swift in Sources */,
 				BT0000000000000000000075 /* AppLog.swift in Sources */,
 				BT0000000000000000000074 /* DiagnosticsCommand.swift in Sources */,

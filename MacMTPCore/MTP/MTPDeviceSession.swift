@@ -14,7 +14,7 @@ import Foundation
 /// commands and fails every request. A failed operation therefore never closes
 /// it. See Docs/Measurements.md#libmtp-handle.
 final class MTPDeviceSession: @unchecked Sendable {
-    private static let usbQueue = DispatchQueue(label: "dev.mac-mtp.usb", qos: .userInitiated)
+    private static let usbQueue = MTPWorkQueue(label: "dev.mac-mtp.usb")
     private static let initializeLibMTP: Void = LIBMTP_Init()
     /// Only ever read or written from inside a scheduled operation, which is
     /// what serializes it.
@@ -38,7 +38,7 @@ final class MTPDeviceSession: @unchecked Sendable {
         stateLock.withLock { isInvalidated = true }
         guard discardingHandle else { return }
         let stableID = device.stableID
-        Self.usbQueue.async {
+        Self.usbQueue.async(.folder) {
             // The device is physically gone. Do not release through libmtp —
             // that can block on the dead transport — but never give a future
             // mount this session-local pointer for a newly attached device.
@@ -53,7 +53,7 @@ final class MTPDeviceSession: @unchecked Sendable {
     static func connect(selector: String?) async throws -> MTPDeviceDescriptor {
         _ = initializeLibMTP
         return try await withCheckedThrowingContinuation { continuation in
-            usbQueue.async {
+            usbQueue.async(.folder) {
                 continuation.resume(with: Result {
                     try connectSynchronously(selector: selector)
                 })
@@ -192,6 +192,7 @@ final class MTPDeviceSession: @unchecked Sendable {
     /// it: one slow transfer can leave interactive work waiting for a long time,
     /// and by then the caller may be gone.
     func perform<Output: Sendable>(
+        in lane: MTPWorkQueue.Lane = .folder,
         _ operation: @escaping @Sendable (UnsafeMutablePointer<LIBMTP_mtpdevice_t>) throws -> Output
     ) async throws -> Output {
         guard stateLock.withLock({ !isInvalidated }) else {
@@ -200,7 +201,7 @@ final class MTPDeviceSession: @unchecked Sendable {
         let cancellation = CancellationFlag()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                Self.usbQueue.async { [device] in
+                Self.usbQueue.async(lane) { [device] in
                     guard !cancellation.isSet,
                           self.stateLock.withLock({ !self.isInvalidated }) else {
                         continuation.resume(throwing: CancellationError())

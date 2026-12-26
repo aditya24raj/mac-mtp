@@ -145,9 +145,54 @@ Finder issues overlapping enumerations of the same folder, and each used to run
 its own listing and bulk query. Measured on a 1916-item folder: three concurrent
 reads of the same contents.
 
-## USB serialization
+## <a id="ranged-reads"></a>Ranged reads
 
-All sessions share one serial DispatchQueue. The read-only backend has no
-preview lane or background USB work to prioritize. Queued operations check
-cancellation and session invalidation before accessing a handle; physical
-disconnect also discards the handle on that queue before later reconnect work.
+Pixel 6a through the installed FSKit mount, 2026-12-26, one run each. "Before"
+checks the handle ahead of every range and serves USB work in arrival order.
+"After" reuses recent checks and serves folder work first:
+
+| Case | Before | After |
+|---|---|---|
+| Sequential, 256 MB, 1 MB `pread` (two passes) | 23.0, 20.2 MB/s | 22.7, 21.3 MB/s |
+| Sequential, 256 MB, 4 MB `pread` | 20.3 MB/s | 21.6 MB/s |
+| Random 4 KB `pread`, uncached | 10.3 ms median | 8.6 ms median |
+| 24 camera photos read in full, 102 MB | 5.7 s | 5.0 s |
+| Open a small folder, idle | 18 ms median | 5 ms median |
+| Open a small folder during one sequential read | 1155 ms median | 86 ms median |
+
+Only the last row is a clear change; one run cannot separate the others from
+noise. Copy speed is bounded by the transfer: a 1 MB range takes a median 42 ms
+in `LIBMTP_GetPartialObject`, about 24 MB/s. A folder opened during a copy still
+waits for the range already in flight, about 40 ms per listing step.
+
+826 of 862 benchmark reads reused a check. An earlier version that made the
+check in its own queue turn reused only 199 of 1033: macOS queues many ranges of
+a file together, so they all missed at once, and each check waited until its
+result was nearly too old to use. The check now shares a queue turn with its
+read. 32 files (photos and downloads) hashed the same on both versions.
+
+When repeating the folder rows, wait out `listingFreshnessWindow` and confirm
+the `Listed` log lines. A run inside the window reported 2 ms from the cache.
+
+`handleTrustWindow` is one second. It is chosen, not measured: long enough to
+cover many ranges of a sequential copy, short because Android can reassign a
+handle mid-connection and a range read from the wrong object could go unnoticed.
+
+Each range logs `reused`, `verify`, `wait` and `usb` at debug level under the
+`fetch` category.
+
+## <a id="usb-serialization"></a>USB serialization
+
+All sessions share one serial queue, `MTPWorkQueue`. Nothing running is
+interrupted, but folder work starts ahead of file reads that are still waiting,
+because in arrival order a small folder took 1155 ms to open during a copy
+against 18 ms idle (see [ranged reads](#ranged-reads)). A listing is several
+operations, so a read can still run between them.
+
+`folderOperationsPerWaitingRead` is 8: after that many folder operations in a
+row, one waiting read runs, so an indexer walking the phone cannot stall a copy.
+It is chosen, not measured.
+
+Queued operations check cancellation and session invalidation before accessing
+a handle. Physical disconnect discards the handle in the same lane as connects,
+so it still happens before later reconnect work.

@@ -277,25 +277,47 @@ private struct DeviceRow: View {
     let eject: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             Image(systemName: "smartphone")
-                .font(.system(size: 22, weight: .light))
+                .font(.system(size: 34, weight: .light))
                 .foregroundStyle(.secondary)
-                .frame(width: 24)
+                .frame(width: 30)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(device.displayName)
+                    .font(.headline)
                     .lineLimit(1)
 
                 status
+
+                // A problem is the only thing worth reading on its row.
+                if !subtitle.isProblem {
+                    ForEach(measuredStorages, id: \.id) { storage in
+                        StorageGauge(
+                            storage: storage,
+                            // A single storage is described by the status line.
+                            showsCaption: measuredStorages.count > 1
+                        )
+                        // Fixed, or the bar would change length as the
+                        // buttons beside it come and go.
+                        .frame(maxWidth: 300)
+                        .padding(.top, 5)
+                    }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
             actions
                 .fixedSize()
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
+    }
+
+    /// Some devices report no capacity, and a gauge of nothing would read as
+    /// a full or an empty phone.
+    private var measuredStorages: [MTPStorageDescriptor] {
+        device.storages.filter { $0.capacityBytes > 0 }
     }
 
     /// Problems wrap instead of truncating: they say what to do next, so the
@@ -309,7 +331,7 @@ private struct DeviceRow: View {
                     .accessibilityLabel("Problem")
             }
 
-            Text(subtitle.text)
+            Text(statusText)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
@@ -318,6 +340,13 @@ private struct DeviceRow: View {
         // The mount point is mostly a serial number, so it is a tooltip
         // rather than the row's second line.
         .help(state.mountURL?.path ?? "")
+    }
+
+    /// Folds the free space of a lone storage into the status, so the gauge
+    /// under it needs no caption of its own.
+    private var statusText: String {
+        guard !subtitle.isProblem, !state.isBusy, measuredStorages.count == 1 else { return subtitle.text }
+        return "\(subtitle.text) · \(measuredStorages[0].freeSpaceSummary)"
     }
 
     @ViewBuilder
@@ -364,6 +393,56 @@ private struct DeviceRow: View {
             }
             return (device.statusDetail ?? "Unavailable", true)
         }
+    }
+}
+
+/// How full one storage is, as the device last reported it.
+private struct StorageGauge: View {
+    let storage: MTPStorageDescriptor
+    let showsCaption: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if showsCaption {
+                HStack {
+                    Text(storage.name)
+                        .lineLimit(1)
+                    Spacer()
+                    Text(storage.freeSpaceSummary)
+                        .fixedSize()
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+
+            GeometryReader { geometry in
+                Capsule()
+                    .fill(.quaternary)
+                    .overlay(alignment: .leading) {
+                        Rectangle()
+                            .fill(Color.accentColor)
+                            .frame(width: geometry.size.width * storage.usedFraction)
+                    }
+                    .clipShape(.capsule)
+            }
+            .frame(height: 4)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+private extension MTPStorageDescriptor {
+    /// Clamped because the figure comes from the device, and free space above
+    /// capacity would otherwise underflow.
+    var usedFraction: Double {
+        guard capacityBytes > 0 else { return 0 }
+        return 1 - Double(min(freeBytes, capacityBytes)) / Double(capacityBytes)
+    }
+
+    var freeSpaceSummary: String {
+        let free = Int64(clamping: min(freeBytes, capacityBytes))
+        let total = Int64(clamping: capacityBytes)
+        return "\(free.formatted(.byteCount(style: .file))) free of \(total.formatted(.byteCount(style: .file)))"
     }
 }
 

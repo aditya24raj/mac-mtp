@@ -138,6 +138,61 @@ final class ReadOnlyBackendTests: XCTestCase {
         XCTAssertFalse(coverage.isEnumerable)
     }
 
+    // MARK: - Reusing a verified handle between ranged reads
+
+    func testAVerifiedHandleIsReusedOnlyInsideAWindowThatUseDoesNotExtend() {
+        let (cache, item) = cacheListingHello(handle: 27)
+        let start = ContinuousClock.now
+        XCTAssertNil(cache.verifiedHandle(for: item, now: start), "listing is not verification")
+
+        cache.recordVerified(27, for: item, at: start)
+        let nearlyExpired = start + MTPTuning.handleTrustWindow - .milliseconds(1)
+        XCTAssertEqual(cache.verifiedHandle(for: item, now: nearlyExpired), 27)
+        XCTAssertNil(cache.verifiedHandle(for: item, now: start + MTPTuning.handleTrustWindow))
+    }
+
+    func testRelistingToADifferentHandleEndsTrustInTheOldOne() {
+        let (cache, item) = cacheListingHello(handle: 27)
+        let start = ContinuousClock.now
+        cache.recordVerified(27, for: item, at: start)
+
+        cache.store(
+            MTPDirectoryListing(items: [item], handlesByName: [item.name: 4804]),
+            for: FakeMTPBackend.FixtureIDs.download
+        )
+
+        XCTAssertNil(cache.verifiedHandle(for: item, now: start))
+    }
+
+    func testAVerifiedHandleIsNotReusedOnceTheItemOrListingChanges() {
+        let (cache, item) = cacheListingHello(handle: 27)
+        let start = ContinuousClock.now
+        cache.recordVerified(27, for: item, at: start)
+        let resized = MTPItem(id: item.id, kind: .file, size: 21)
+        XCTAssertNil(cache.verifiedHandle(for: resized, now: start))
+
+        cache.remove(FakeMTPBackend.FixtureIDs.download)
+        XCTAssertNil(cache.verifiedHandle(for: item, now: start))
+    }
+
+    func testForgettingAHandleForcesTheNextReadToVerify() {
+        let (cache, item) = cacheListingHello(handle: 27)
+        let start = ContinuousClock.now
+        cache.recordVerified(27, for: item, at: start)
+        cache.forgetVerifiedHandle(for: item.id)
+        XCTAssertNil(cache.verifiedHandle(for: item, now: start))
+    }
+
+    private func cacheListingHello(handle: UInt32) -> (MTPFolderCache, MTPItem) {
+        let item = MTPItem(id: FakeMTPBackend.FixtureIDs.hello, kind: .file, size: 20)
+        let cache = MTPFolderCache()
+        cache.store(
+            MTPDirectoryListing(items: [item], handlesByName: [item.name: handle]),
+            for: FakeMTPBackend.FixtureIDs.download
+        )
+        return (cache, item)
+    }
+
     func testSemanticReadErrors() async throws {
         let backend = FakeMTPBackend()
         let missing = FakeMTPBackend.FixtureIDs.download.appending("missing.txt")
