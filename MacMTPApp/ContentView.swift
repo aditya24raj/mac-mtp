@@ -28,6 +28,8 @@ struct ContentView: View {
             // thing worth doing. The blocked state takes the whole window.
             if fileSystemController.extensionState.needsAttention {
                 extensionBlocker
+            } else if hasNoDevice {
+                emptyState
             } else {
                 form
             }
@@ -37,6 +39,29 @@ struct ContentView: View {
         // the window jumped between 490 and 655 points as sections appeared.
         // Pinning the ideal leaves height as the only thing that varies.
         .frame(minWidth: 520, idealWidth: 580, maxWidth: .infinity)
+    }
+
+    private var hasNoDevice: Bool {
+        discoveryController.errorMessage == nil && discoveryController.devices.isEmpty
+    }
+
+    /// Nothing plugged in. This sits outside the form because a grouped form
+    /// draws a box behind every row, `listRowBackground` notwithstanding, and
+    /// a box here would suggest a list with something in it.
+    private var emptyState: some View {
+        VStack(spacing: 0) {
+            NoDeviceView(isScanning: isUserScanning, scan: scanForDevices)
+
+            if launchAtLoginController.needsAttention {
+                Form {
+                    StartupSection(controller: launchAtLoginController)
+                }
+                .formStyle(.grouped)
+                .scrollContentBackground(.hidden)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxHeight: .infinity)
     }
 
     private var form: some View {
@@ -126,25 +151,6 @@ struct ContentView: View {
                     Button("Report a Problem…", action: showDiagnostics)
                     Spacer()
                 }
-            } else if discoveryController.devices.isEmpty {
-                Text("No device connected")
-                    .foregroundStyle(.secondary)
-
-                // The only moment a manual scan helps: something is plugged in
-                // but discovery has not seen it. Everywhere else the hotplug
-                // watcher and the timed reconcile have it covered, which is
-                // why this is not a permanent toolbar button.
-                HStack(spacing: 8) {
-                    Button("Scan Again", action: scanForDevices)
-                        .disabled(isUserScanning)
-
-                    if isUserScanning {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-
-                    Spacer()
-                }
             } else {
                 ForEach(discoveryController.devices) { device in
                     DeviceRow(
@@ -167,9 +173,6 @@ struct ContentView: View {
     private var devicesFooter: String {
         if discoveryController.errorMessage != nil {
             return "Discovery could not open the USB subsystem. Collecting diagnostics records what libmtp reported."
-        }
-        if discoveryController.devices.isEmpty {
-            return "Connect a device over USB, unlock it, then choose File Transfer in its USB settings."
         }
         return "Devices are mounted read-only. Ejecting here is the same as ejecting in Finder."
     }
@@ -212,11 +215,58 @@ struct ContentView: View {
     }
 }
 
+// MARK: - Empty state
+
+/// What the devices section shows with nothing plugged in: the one thing to do
+/// next, centred, rather than a list with a placeholder row in it.
+private struct NoDeviceView: View {
+    let isScanning: Bool
+    let scan: () -> Void
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "cable.connector")
+                .font(.system(size: 40, weight: .regular))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+
+            VStack(spacing: 4) {
+                Text("No Device Connected")
+                    .font(.headline)
+
+                Text("Connect a device over USB, unlock it, then choose File Transfer in its USB settings.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 340)
+            }
+
+            // The only moment a manual scan helps: something is plugged in but
+            // discovery has not seen it. Everywhere else the hotplug watcher
+            // and the timed reconcile have it covered, which is why this is
+            // not a permanent toolbar button.
+            Button("Scan Again", action: scan)
+                .buttonStyle(.borderedProminent)
+                .disabled(isScanning)
+                // Overlaid so the centred button does not shift sideways when
+                // the spinner comes and goes.
+                .overlay(alignment: .trailing) {
+                    if isScanning {
+                        ProgressView()
+                            .controlSize(.small)
+                            .offset(x: 26)
+                    }
+                }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
+    }
+}
+
 // MARK: - Device row
 
-/// One device, shaped like every other row in the window: what it is on the
-/// left, what you can do about it on the right — the same arrangement as
-/// "Open at login" and its buttons.
+/// One device: what it is on the left, what you can do about it on the right.
 private struct DeviceRow: View {
     let device: MTPDeviceDescriptor
     let state: DeviceMountState
@@ -227,25 +277,47 @@ private struct DeviceRow: View {
     let eject: () -> Void
 
     var body: some View {
-        LabeledContent {
-            actions
-        } label: {
+        HStack(spacing: 12) {
+            Image(systemName: "smartphone")
+                .font(.system(size: 22, weight: .light))
+                .foregroundStyle(.secondary)
+                .frame(width: 24)
+                .accessibilityHidden(true)
+
             VStack(alignment: .leading, spacing: 2) {
                 Text(device.displayName)
-
-                // The mount point when there is one, and what is standing in
-                // the way when there is not. Truncated at the head so the
-                // device-specific tail of the path stays readable.
-                Text(subtitle.text)
-                    .font(.callout)
-                    .foregroundStyle(subtitle.isProblem ? AnyShapeStyle(Color.orange)
-                                                        : AnyShapeStyle(.secondary))
                     .lineLimit(1)
-                    .truncationMode(.head)
-                    .textSelection(.enabled)
-                    .help(subtitle.text)
+
+                status
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            actions
+                .fixedSize()
         }
+        .padding(.vertical, 4)
+    }
+
+    /// Problems wrap instead of truncating: they say what to do next, so the
+    /// end of the sentence matters as much as the start. Only the symbol is
+    /// coloured, which keeps a two-line message readable.
+    private var status: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if subtitle.isProblem {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .accessibilityLabel("Problem")
+            }
+
+            Text(subtitle.text)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+        .font(.callout)
+        // The mount point is mostly a serial number, so it is a tooltip
+        // rather than the row's second line.
+        .help(state.mountURL?.path ?? "")
     }
 
     @ViewBuilder
@@ -258,10 +330,14 @@ private struct DeviceRow: View {
                 Button("Open in Finder", action: open)
 
                 Button(action: eject) {
-                    Image(systemName: "eject")
+                    Image(systemName: "eject.fill")
                 }
+                .accessibilityLabel("Eject \(device.displayName)")
                 .help("Eject \(device.displayName)")
-            } else {
+            } else if device.availability == .ready {
+                // Nothing to offer for a device that cannot be opened: its
+                // status says what to do, and the button returns by itself
+                // once a rescan finds the device ready.
                 Button("Mount", action: mount)
                     .disabled(!canMount)
                     .help("Mount this device read-only")
@@ -274,8 +350,8 @@ private struct DeviceRow: View {
             return (operationError, true)
         }
         switch state {
-        case .mounted(let url):
-            return (url.path, false)
+        case .mounted:
+            return ("Mounted", false)
         case .failed(let message):
             return (message, true)
         case .mounting:
