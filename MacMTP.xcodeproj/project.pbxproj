@@ -12,6 +12,7 @@
 		BA0000000000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* ContentView.swift */; };
 		BA0000000000000000000005 /* MacMTPFSKit.appex in Embed Extensions */ = {isa = PBXBuildFile; fileRef = P10000000000000000000002 /* MacMTPFSKit.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		BA0000000000000000000006 /* LibMTPDeviceDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000005 /* LibMTPDeviceDiscovery.swift */; };
+		BA0000000000000000000098 /* USBMountSessions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000098 /* USBMountSessions.swift */; };
 		BA0000000000000000000007 /* MTPDeviceDiscoveryController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000006 /* MTPDeviceDiscoveryController.swift */; };
 		BA0000000000000000000008 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000008 /* AppDelegate.swift */; };
 		BA0000000000000000000014 /* USBHotplugMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000013 /* USBHotplugMonitor.swift */; };
@@ -83,7 +84,9 @@
 		EF0000000000000000000008 /* MTPFSUtilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = R10000000000000000000008 /* MTPFSUtilities.swift */; };
 		EF0000000000000000000009 /* MTPMountTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = R10000000000000000000009 /* MTPMountTable.swift */; };
 		BT0000000000000000000094 /* LibMTPDeviceDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000005 /* LibMTPDeviceDiscovery.swift */; };
+		BT0000000000000000000098 /* USBMountSessions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000098 /* USBMountSessions.swift */; };
 		BT0000000000000000000095 /* MTPMultiDeviceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000091 /* MTPMultiDeviceTests.swift */; };
+		BT0000000000000000000099 /* USBMountSessionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T10000000000000000000098 /* USBMountSessionsTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -128,6 +131,7 @@
 		A10000000000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		A10000000000000000000004 /* MacMTPApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MacMTPApp.entitlements; sourceTree = "<group>"; };
 		A10000000000000000000005 /* LibMTPDeviceDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibMTPDeviceDiscovery.swift; sourceTree = "<group>"; };
+		A10000000000000000000098 /* USBMountSessions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = USBMountSessions.swift; sourceTree = "<group>"; };
 		A10000000000000000000006 /* MTPDeviceDiscoveryController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceDiscoveryController.swift; sourceTree = "<group>"; };
 		A10000000000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A10000000000000000000008 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
@@ -189,6 +193,7 @@
 		V10000000000000000000003 /* licenses */ = {isa = PBXFileReference; lastKnownFileType = folder; name = licenses; path = Vendor/licenses; sourceTree = SOURCE_ROOT; };
 		V10000000000000000000004 /* EULA.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = EULA.md; sourceTree = SOURCE_ROOT; };
 		T10000000000000000000091 /* MTPMultiDeviceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPMultiDeviceTests.swift; sourceTree = "<group>"; };
+		T10000000000000000000098 /* USBMountSessionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = USBMountSessionsTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -263,6 +268,7 @@
 				A10000000000000000000020 /* AcknowledgementsView.swift */,
 				A10000000000000000000002 /* ContentView.swift */,
 				A10000000000000000000005 /* LibMTPDeviceDiscovery.swift */,
+				A10000000000000000000098 /* USBMountSessions.swift */,
 				A10000000000000000000006 /* MTPDeviceDiscoveryController.swift */,
 				A10000000000000000000013 /* USBHotplugMonitor.swift */,
 				A10000000000000000000040 /* Assets.xcassets */,
@@ -306,6 +312,7 @@
 				T10000000000000000000012 /* MTPVolumeTests.swift */,
 				T10000000000000000000090 /* MTPMountLifecycleTests.swift */,
 				T10000000000000000000091 /* MTPMultiDeviceTests.swift */,
+				T10000000000000000000098 /* USBMountSessionsTests.swift */,
 				E10000000000000000000042 /* ReadPerformanceTests.swift */,
 				T10000000000000000000003 /* MTPDeviceDescriptorTests.swift */,
 				T10000000000000000000004 /* MTPMetadataCacheTests.swift */,
@@ -522,6 +529,7 @@
 				48DEBF893041A66200685425 /* DiagnosticsView.swift in Sources */,
 				BA0000000000000000000002 /* ContentView.swift in Sources */,
 				BA0000000000000000000006 /* LibMTPDeviceDiscovery.swift in Sources */,
+				BA0000000000000000000098 /* USBMountSessions.swift in Sources */,
 				BA0000000000000000000007 /* MTPDeviceDiscoveryController.swift in Sources */,
 				BA0000000000000000000014 /* USBHotplugMonitor.swift in Sources */,
 			);
@@ -565,7 +573,9 @@
 				BT0000000000000000000091 /* MTPMountTable.swift in Sources */,
 				BT0000000000000000000092 /* MTPMountLifecycleTests.swift in Sources */,
 				BT0000000000000000000094 /* LibMTPDeviceDiscovery.swift in Sources */,
+				BT0000000000000000000098 /* USBMountSessions.swift in Sources */,
 				BT0000000000000000000095 /* MTPMultiDeviceTests.swift in Sources */,
+				BT0000000000000000000099 /* USBMountSessionsTests.swift in Sources */,
 				BT0000000000000000000093 /* MTPFolderCache.swift in Sources */,
 				BT0000000000000000000096 /* MTPWorkQueue.swift in Sources */,
 				BT0000000000000000000082 /* MTPFSItem.swift in Sources */,

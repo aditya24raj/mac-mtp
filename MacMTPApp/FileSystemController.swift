@@ -72,6 +72,9 @@ private struct DeviceLifecycleRecord: Sendable {
     /// What the kernel currently reports, independent of helper progress.
     var kernelMount: URL?
     var pendingOperation: PendingDeviceOperation?
+    /// The USB session a dead volume was last cleared for, so a clear that
+    /// fails is reported instead of being repeated on every refresh.
+    var clearAttemptedForSession: UInt64?
     var error: String?
 
     var mountState: DeviceMountState {
@@ -124,6 +127,7 @@ final class FileSystemController: ObservableObject {
     private var isDiscovering = false
     private var deferredMounts: Set<String> = []
     private var lastUSBReservation: [MTPDeviceDescriptor] = []
+    private var usbSessions = USBMountSessions()
 
     init(
         workspace: NSWorkspace = .shared,
@@ -220,6 +224,7 @@ final class FileSystemController: ObservableObject {
         record.pendingOperation = .mounting
         record.error = nil
         deviceRecords[device.stableID] = record
+        usbSessions.record(USBMountSessions.currentSession(of: device), for: device.stableID)
         publishUSBReservation()
 
         Task {
@@ -262,7 +267,7 @@ final class FileSystemController: ObservableObject {
         unmountIfNeeded(device)
     }
 
-    private func unmountIfNeeded(_ device: MTPDeviceDescriptor) {
+    private func unmountIfNeeded(_ device: MTPDeviceDescriptor, thenRemount: Bool = false) {
         guard var record = deviceRecords[device.stableID],
               record.kernelMount != nil, record.pendingOperation == nil else { return }
         record.pendingOperation = .unmounting
@@ -278,6 +283,10 @@ final class FileSystemController: ObservableObject {
                 )
                 deviceRecords[device.stableID]?.pendingOperation = nil
                 refreshMountStates()
+                if thenRemount {
+                    deviceRecords[device.stableID]?.automaticMountAttempted = false
+                    reconcileAutomaticMounts()
+                }
             } catch {
                 // A failed helper call must reveal whether the kernel mount is
                 // still present. Periodic refreshes preserve `.unmounting` to
@@ -391,10 +400,14 @@ final class FileSystemController: ObservableObject {
                 }
             } else {
                 record.kernelMount = nil
+                if record.pendingOperation == nil { usbSessions.record(nil, for: id) }
             }
             deviceRecords[id] = record
         }
-        if reconcileDevices { reconcileDisconnectedDevices() }
+        if reconcileDevices {
+            reconcileDisconnectedDevices()
+            replaceDeadMounts()
+        }
         publishUSBReservation()
     }
 
@@ -415,6 +428,22 @@ final class FileSystemController: ObservableObject {
             record.automaticMountAttempted = true
             deviceRecords[id] = record
             mount(record.descriptor)
+        }
+    }
+
+    /// Clears volumes left over from an earlier USB connection and mounts the
+    /// phone again. See `USBMountSessions`.
+    private func replaceDeadMounts() {
+        for (id, record) in deviceRecords {
+            guard record.isConnected, record.kernelMount != nil, record.pendingOperation == nil,
+                  let session = USBMountSessions.currentSession(of: record.descriptor),
+                  record.clearAttemptedForSession != session,
+                  usbSessions.isLeftover(id, currentSession: session) else { continue }
+            AppLog.mount.notice(
+                "Replacing a volume left over from an earlier USB connection: \(id, privacy: .public)"
+            )
+            deviceRecords[id]?.clearAttemptedForSession = session
+            unmountIfNeeded(record.descriptor, thenRemount: true)
         }
     }
 

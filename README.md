@@ -86,7 +86,8 @@ provisioning.
    **Unmount** actions.
 
 Multiple devices can remain mounted together, and connecting another phone
-continues discovery without reopening mounted devices. Each mount directory
+continues discovery without reopening mounted devices. If a volume outlives its
+USB connection, the app replaces it when the phone reconnects. Each mount directory
 includes the device ID, so phones with the same display name have separate paths.
 
 The installed helper prepares the protected mount directory and a private,
