@@ -73,7 +73,7 @@
 		BV0000000000000000000002 /* libusb-1.0.0.dylib in Embed Libraries */ = {isa = PBXBuildFile; fileRef = V10000000000000000000002 /* libusb-1.0.0.dylib */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		BV0000000000000000000003 /* licenses in Resources */ = {isa = PBXBuildFile; fileRef = V10000000000000000000003 /* licenses */; };
 		BV0000000000000000000004 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000040 /* Assets.xcassets */; };
-		BV0000000000000000000005 /* EULA.md in Resources */ = {isa = PBXBuildFile; fileRef = V10000000000000000000004 /* EULA.md */; };
+		BV0000000000000000000005 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = V10000000000000000000004 /* LICENSE */; };
 		EF0000000000000000000001 /* MacMTPFSKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = R10000000000000000000001 /* MacMTPFSKit.swift */; };
 		EF0000000000000000000002 /* MTPFileSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = R10000000000000000000002 /* MTPFileSystem.swift */; };
 		EF0000000000000000000003 /* MTPFSItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = R10000000000000000000003 /* MTPFSItem.swift */; };
@@ -191,7 +191,7 @@
 		V10000000000000000000001 /* libmtp.9.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libmtp.9.dylib; path = Vendor/lib/libmtp.9.dylib; sourceTree = SOURCE_ROOT; };
 		V10000000000000000000002 /* libusb-1.0.0.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = "libusb-1.0.0.dylib"; path = "Vendor/lib/libusb-1.0.0.dylib"; sourceTree = SOURCE_ROOT; };
 		V10000000000000000000003 /* licenses */ = {isa = PBXFileReference; lastKnownFileType = folder; name = licenses; path = Vendor/licenses; sourceTree = SOURCE_ROOT; };
-		V10000000000000000000004 /* EULA.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = EULA.md; sourceTree = SOURCE_ROOT; };
+		V10000000000000000000004 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE; sourceTree = SOURCE_ROOT; };
 		T10000000000000000000091 /* MTPMultiDeviceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPMultiDeviceTests.swift; sourceTree = "<group>"; };
 		T10000000000000000000098 /* USBMountSessionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = USBMountSessionsTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -239,7 +239,7 @@
 				G10000000000000000000005 /* MacMTPTests */,
 				G10000000000000000000006 /* Config */,
 				G10000000000000000000007 /* Frameworks */,
-				V10000000000000000000004 /* EULA.md */,
+				V10000000000000000000004 /* LICENSE */,
 				G10000000000000000000001 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -490,7 +490,7 @@
 			files = (
 				BV0000000000000000000003 /* licenses in Resources */,
 				BV0000000000000000000004 /* Assets.xcassets in Resources */,
-				BV0000000000000000000005 /* EULA.md in Resources */,
+				BV0000000000000000000005 /* LICENSE in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

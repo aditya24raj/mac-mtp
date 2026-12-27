@@ -63,14 +63,14 @@ Because the libmtp we ship is modified, its complete corresponding source
 travels with the app rather than being left to upstream: the pinned upstream
 release with our patches applied, the patches on their own, and one
 self-contained rebuild script. The archive also includes the patched libusb
-source used by that rebuild. The installer distribution includes these files:
+source used by that rebuild. The release distribution includes these files:
 
   libmtp-$LIBMTP_VERSION-macmtp-src.tar.gz
   libmtp-$LIBMTP_VERSION-macmtp-src.tar.gz.sha256
 
-Keep them alongside the .pkg installer when downloading or sharing Mac MTP.
+Keep them alongside the .dmg disk image when downloading or sharing Mac MTP.
 They are separate downloads, not files installed into the Applications folder.
-If you received only the installer, obtain the matching archive and checksum
+If you received only the disk image, obtain the matching archive and checksum
 from the same distributor or release download location.
 
 Extract the .tar.gz archive and read README.txt for build instructions.

@@ -12,6 +12,14 @@ File Provider adapter, privileged mount helper, and carrier disk image have been
 removed. Mutating FSKit operations return `EROFS`; the backend exposes only read
 operations.
 
+## Download
+
+Grab the signed and notarized **`MacMTP.dmg`** from
+[GitHub Releases](https://github.com/aditya24raj/mac-mtp/releases/latest)
+(requires macOS 27 or newer on Apple silicon). Drag **Mac MTP.app** to
+`/Applications`, then enable **Mac MTP File System** under **System Settings →
+General → Login Items & Extensions → File System Extensions**.
+
 ## Architecture
 
 ```text
@@ -71,6 +79,18 @@ provisioning.
    ```sh
    ./Scripts/build-release-dmg.sh
    open .build/dist/MacMTP.dmg
+   ```
+
+   By default, the script archives and exports a **Developer ID**–signed build
+   with hardened runtime and secure timestamps (pass `--development` for local
+   Apple Development signing). To notarize and staple both `Mac MTP.app` and
+   `MacMTP.dmg`, store a `notarytool` keychain profile once and pass
+   `--notary-profile <profile>` (or set `MACMTP_NOTARY_PROFILE`):
+
+   ```sh
+   xcrun notarytool store-credentials macmtp-notary \
+     --apple-id you@example.com --team-id YOUR_TEAM_ID
+   ./Scripts/build-release-dmg.sh --notary-profile macmtp-notary
    ```
 
    Copy **Mac MTP.app** to `/Applications`. No administrator password, launch
@@ -204,3 +224,9 @@ The rationale and measurements behind backend constants remain in
 [`Docs/Measurements.md`](Docs/Measurements.md). The old File Provider phase
 brief is retained only as historical context in
 [`Docs/Archive/Phase1.md`](Docs/Archive/Phase1.md).
+
+## License
+
+Mac MTP is licensed under the [GNU General Public License v3.0](LICENSE).
+Vendored `libmtp` and `libusb` shared libraries are licensed under the GNU
+Lesser General Public License v2.1 or later (see `Vendor/licenses/`).

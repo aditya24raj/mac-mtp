@@ -31,9 +31,8 @@ enum DiagnosticsCommand {
     /// took a few tries.
     static let window = "2h"
 
-    /// Where a report goes. Same address as the EULA's contact clause, so a
-    /// reporter who reads either one lands in the same inbox.
-    static let supportEmail = "adityaraj.macmtp@gmail.com"
+    /// Where bug reports and diagnostic logs go.
+    static let supportEmail = "aditya2400raj@gmail.com"
 
     static var shellCommand: String {
         """
