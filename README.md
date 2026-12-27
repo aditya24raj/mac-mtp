@@ -7,9 +7,10 @@ libmtp backend. File reads use MTP partial-object requests, so opening or
 seeking in a file does not first materialize the whole object into a File
 Provider replica.
 
-This branch intentionally supports macOS 26.4 and newer. The former replicated
-File Provider adapter and its transfer UI have been removed. Mutating FSKit
-operations return `EROFS`; the backend exposes only read operations.
+This branch intentionally supports macOS 27 and newer. The former replicated
+File Provider adapter, privileged mount helper, and carrier disk image have been
+removed. Mutating FSKit operations return `EROFS`; the backend exposes only read
+operations.
 
 ## Architecture
 
@@ -41,10 +42,11 @@ are refreshed before FSKit returns them.
 
 ## Requirements
 
-- macOS 26.4 or newer
+- macOS 27.0 or newer
 - Xcode 27 or newer (the macOS 27 SDK)
-- An Apple Development provisioning profile containing the
-  `com.apple.developer.fskit.fsmodule` entitlement for live mounts
+- An Apple Development or Developer ID provisioning profile carrying
+  `com.apple.developer.fskit.mount` (on `MacMTP`) and
+  `com.apple.developer.fskit.fsmodule` (on `MacMTPFSKit`) for live mounts
 
 The universal libmtp and libusb dylibs are checked into `Vendor/`; no Homebrew
 installation or runtime network access is required.
@@ -64,68 +66,45 @@ provisioning.
 ## Build and mount
 
 1. Open `MacMTP.xcodeproj`, select the `MacMTP` scheme, and run it on **My
-   Mac** for compile-time development. A development run cannot perform a
-   privileged mount by itself.
-2. Build the signed installer and install it with the standard macOS Installer:
+   Mac** for development, or build the signed drag-to-Applications disk image:
 
    ```sh
-   ./Scripts/build-signed-helper-pkg.sh
-   open .build/dist/MacMTP-with-helper.pkg
+   ./Scripts/build-release-dmg.sh
+   open .build/dist/MacMTP.dmg
    ```
 
-   Administrator approval is required once during installation. The package
-   installs the signed app plus a constrained, signature-validated mount
-   helper; mounting does not request or handle an administrator password.
-3. Enable **Mac MTP File System** under **System Settings → General → Login
-   Items & Extensions → File System Extensions**. Use the individual extension
-   switch inside the category sheet.
-4. Connect and unlock an Android device, choose **File Transfer / Android
+   Copy **Mac MTP.app** to `/Applications`. No administrator password, launch
+   daemon, or privileged helper is required.
+2. Enable **Mac MTP File System** under **System Settings → General → Login
+   Items & Extensions → File System Extensions** (or use **Open System
+   Settings** inside the app).
+3. Connect and unlock an Android device, choose **File Transfer / Android
    Auto**, and close other software that may own the MTP session.
-5. Open `/Applications/Mac MTP.app`, wait for the device to become ready, and
-   choose **Mount**. The device row then provides **Open Finder** and
-   **Unmount** actions.
+4. Open `/Applications/Mac MTP.app`, wait for the device to become ready, and
+   choose **Mount** (new devices also auto-mount once enabled). The device row
+   then provides **Open Finder** and **Eject** actions.
 
 Multiple devices can remain mounted together, and connecting another phone
 continues discovery without reopening mounted devices. If a volume outlives its
-USB connection, the app replaces it when the phone reconnects. Each mount directory
-includes the device ID, so phones with the same display name have separate paths.
+USB connection, the app replaces it when the phone reconnects.
 
-The installed helper prepares the protected mount directory and a private,
-read-only 1 MB carrier image containing the device selector. It attaches that
-image without mounting it, then asks Disk Arbitration to mount it in the
-logged-in user's extension session so Finder is notified and lists the phone
-under **Locations**. On macOS versions where Disk Arbitration does not yet
-probe the FSKit module, it falls back to the equivalent direct mount:
+The app mounts each phone directly through macOS 27's
+`FSClient.shared.mountSingleVolume` using a per-device `FSPathURLResource`
+marker file in the user's cache directory. Because the resource is a local file
+path, macOS mounts the volume under `/Volumes/<Device Name>` with `MNT_LOCAL`
+(`DAVolumeNetwork = 0`), so Finder displays it under **Locations** and on the
+Desktop with the bundled standalone phone `.VolumeIcon.icns` (served via
+read-only `FSVolume.XattrOperations` for `com.apple.FinderInfo` on the volume
+root).
 
-```sh
-sudo install -d -o "$USER" '/Volumes/Mac MTP - Pixel (DEVICE-ID)'
-hdiutil attach -nomount -readonly \
-  -imagekey diskimage-class=CRawDiskImage /private/var/run/com.example.mac-mtp/mtp-DEVICE-ID.img
-mount -F -t macmtp -o rdonly /dev/diskN '/Volumes/Mac MTP - Pixel (DEVICE-ID)'
-```
-
-`-F` resolves `macmtp` as an FSKit module. The extension reads the tagged
-carrier header to select the specific discovered device. The carrier is needed
-because the macOS 26.5 `mount` frontend always constructs a block-device FSKit
-resource for its `special` argument; it doesn't construct a generic URL
-resource. Its partitionless media declaration lets Disk Arbitration offer the
-carrier to Mac MTP's strict header probe and publish a successful mount to
-Finder. Unmount from the app, Finder, or:
+Unmount from the app, Finder, or:
 
 ```sh
-umount '/Volumes/Mac MTP - Pixel (DEVICE-ID)'
+diskutil unmount '/Volumes/Pixel 6a'
 ```
 
-(`diskutil unmount` is refused by StorageKit with error 119 because the
-fallback `mount -F` path leaves the raw carrier classified as uninitialized.)
-
-The helper first requests a normal unmount. If macOS reports `Resource busy`
-after FSKit has retained kernel-only vnode references, it retries that read-only
-volume with a forced unmount before detaching and removing the private carrier.
-
-The package build unregisters its DerivedData copy after producing the
-installer. This keeps the installed extension as the sole FSKit registration
-and avoids ambiguous extension launches during updates.
+The release script unregisters its DerivedData copy after producing the disk
+image so `/Applications/Mac MTP.app` remains the sole FSKit registration.
 
 Command-line compile check:
 
@@ -160,11 +139,11 @@ network access. `Scripts/build-native-deps.sh` regenerates them from pinned
 upstream sources, and `Scripts/package-lgpl-source.sh` builds the corresponding
 LGPL source archive.
 
-The signed-installer script runs dependency verification, generates the source
-archive, and validates its checksum and expected contents before building. It
-writes these three files to `.build/dist/` (or beside a custom output `.pkg`):
+The release script runs dependency verification, generates the source archive,
+and validates its checksum and expected contents before building. It writes
+these three files to `.build/dist/` (or beside a custom output `.dmg`):
 
-- `MacMTP-with-helper.pkg`
+- `MacMTP.dmg`
 - `libmtp-1.1.23-macmtp-src.tar.gz`
 - `libmtp-1.1.23-macmtp-src.tar.gz.sha256`
 
@@ -225,7 +204,3 @@ The rationale and measurements behind backend constants remain in
 [`Docs/Measurements.md`](Docs/Measurements.md). The old File Provider phase
 brief is retained only as historical context in
 [`Docs/Archive/Phase1.md`](Docs/Archive/Phase1.md).
-
-The signed installer is the supported installation path. The obsolete ad-hoc
-DMG builder and experimental local-carrier mounting script have been retired;
-they did not install the privileged helper required by the supported workflow.

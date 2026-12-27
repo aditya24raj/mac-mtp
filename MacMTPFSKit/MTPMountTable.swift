@@ -10,9 +10,8 @@ import Foundation
 final class MTPMountTable: @unchecked Sendable {
     private struct Entry {
         let volume: MTPVolume
-        /// The resource this volume was loaded from. Held so that unloading can
-        /// identify the mount by object identity rather than by re-reading a
-        /// carrier image that may already be detached by then.
+        /// The resource this volume was loaded from, held so unloading matches
+        /// the mount by object identity before falling back to selector lookup.
         let resource: AnyObject
     }
 

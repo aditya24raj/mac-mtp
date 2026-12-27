@@ -202,18 +202,24 @@ the snapshot avoided zero USB transactions while adding ~273 ms to cold mount
 startup on a 19k-item phone plus background JSON rewrites. Disk persistence has
 been removed from `MTPMetadataCache`, keeping only the bounded in-memory cache.
 
-### macOS 27 app-facing mount API check
+### macOS 27 direct mount migration & volume icon — 2026-12-27
 
-- macOS 27 (`MacOSX27.3.sdk`) adds
-  `FSClient.shared.mountSingleVolume(resource:bundleID:options:completionHandler:)`
-  (`FSKIT_API_AVAILABILITY_V3`, macOS 27.0+), which accepts an
-  `FSGenericURLResource` (such as `macmtp://<stableID>`) and mounts under
-  `/Volumes/` without a root helper or raw carrier image.
-- It requires the `com.apple.developer.fskit.mount` entitlement (`FSKit Mounter`
-  capability), which Xcode's portal metadata marks as public, self-service
-  (`distributionApprovalRequired: false`), and valid for Development, Ad Hoc,
-  Developer ID, and Mac App Store. Calling it without the entitlement returns
-  `EPERM` (`Client is missing 'com.apple.developer.fskit.mount' entitlement`).
-- Adopting it to retire `MacMTPMountHelper` requires raising the minimum macOS
-  target from 26.4 to 27.0 (or keeping the helper as a 26.4–26.x fallback) and
-  verifying sandboxed unmounting via `FileManager.unmountVolume` / Finder Eject.
+Adopted macOS 27.0+ (`FSClient.shared.mountSingleVolume`) and retired
+`MacMTPMountHelper`, the LaunchDaemon, and the 1 MB carrier image:
+
+- `FSGenericURLResource` mounted cleanly under `/Volumes/Pixel 6a`, but macOS
+  mounted it without `MNT_LOCAL` (`DAVolumeNetwork = 1`), so Finder hid it from
+  **Locations** unless Connected Servers was enabled, and App Sandbox denied
+  `authorization-right-obtain system.volume.network.unmount`.
+- Switching to a per-device local `FSPathURLResource` marker file
+  (`~/Library/Caches/<bundleID>/devices/<stableID>.macmtp`) caused macOS to
+  mount with `local = true` (`MNT_LOCAL`, `DAVolumeNetwork = 0`), listing
+  **Pixel 6a** automatically under Finder's **Locations** and on the Desktop,
+  with only one `MacMTPFSKit` process and working `diskutil unmount`, Finder
+  Eject, and app Eject (with Hardened Runtime on the host app and App Sandbox
+  retained on `MacMTPFSKit`).
+- Added a standalone phone `MacMTPFSKit/VolumeIcon.icns` rendered from
+  `Scripts/render-app-icon.swift` and exposed it at the volume root via a
+  virtual hidden `.VolumeIcon.icns` file plus limited `FSVolume.XattrOperations`
+  serving `com.apple.FinderInfo` (`kHasCustomIcon = 0x0400`) on the root
+  directory only (`setXattr` returns `EROFS`).

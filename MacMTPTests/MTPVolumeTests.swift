@@ -2,15 +2,64 @@ import FSKit
 import XCTest
 
 final class MTPVolumeTests: XCTestCase {
-    func testSharedMountContractSanitizesAndRoundTripsCarrier() throws {
-        let mount = try MTPMountContract.mountPoint(
-            stableID: "mtp-0123456789abcdef", displayName: " Phone:/\n "
-        )
-        XCTAssertEqual(mount.path, "/Volumes/Mac MTP - Phone-- (0123456789abcdef)")
-
+    func testSharedMountContractRoundTripsPathResourceAndRejectsTraversal() throws {
+        let dir = URL(fileURLWithPath: "/tmp/devices", isDirectory: true)
         let stableID = "mtp-0123456789abcdef"
-        let payload = try MTPMountContract.carrierPayload(stableID: stableID)
-        XCTAssertEqual(try MTPMountContract.stableID(fromCarrierHeader: payload), stableID)
+        let resourceURL = try MTPMountContract.pathResourceURL(for: stableID, in: dir)
+        XCTAssertEqual(resourceURL.lastPathComponent, "\(stableID).macmtp")
+        XCTAssertEqual(MTPMountContract.stableID(fromPathURL: resourceURL), stableID)
+
+        XCTAssertThrowsError(try MTPMountContract.pathResourceURL(for: "../phone", in: dir))
+        XCTAssertNil(MTPMountContract.stableID(fromPathURL: dir.appendingPathComponent("other.txt")))
+        XCTAssertNil(MTPMountContract.stableID(fromPathURL: URL(string: "macmtp://\(stableID)")!))
+    }
+
+    func testRootExposesCustomVolumeIconXattrAndVirtualIconFile() async throws {
+        let iconBytes = Data([0x69, 0x63, 0x6E, 0x73, 0x00, 0x00, 0x00, 0x08])
+        let volume = makeVolume(backend: FakeMTPBackend(), volumeIconData: iconBytes)
+        let root = MTPFSItem(identifier: .rootDirectory, payload: .root)
+
+        XCTAssertFalse(volume.xattrOperationsInhibited)
+        XCTAssertEqual(volume.supportedXattrNames(for: root).map(\.string), [MTPVolume.finderInfoXattrName])
+
+        let (xattrData, xattrError): (Data?, (any Error)?) = await withCheckedContinuation { continuation in
+            volume.getXattr(named: FSFileName(string: MTPVolume.finderInfoXattrName), of: root) { data, error in
+                continuation.resume(returning: (data, error))
+            }
+        }
+        XCTAssertNil(xattrError)
+        XCTAssertEqual(xattrData, MTPVolume.customIconFinderInfo)
+
+        let setError: NSError? = await withCheckedContinuation { continuation in
+            volume.setXattr(
+                named: FSFileName(string: MTPVolume.finderInfoXattrName),
+                to: Data(count: 32),
+                on: root,
+                policy: .alwaysSet
+            ) { error in
+                continuation.resume(returning: error as NSError?)
+            }
+        }
+        XCTAssertEqual(setError?.domain, NSPOSIXErrorDomain)
+        XCTAssertEqual(setError?.code, Int(POSIXErrorCode.EROFS.rawValue))
+
+        let (isIconItem, lookedUpName, iconXattrsEmpty, hasLookupError): (Bool, String?, Bool, Bool) =
+            await withCheckedContinuation { continuation in
+                volume.lookupItem(named: FSFileName(string: MTPVolume.volumeIconFileName), inDirectory: root) { item, name, error in
+                    let iconItem = item as? MTPFSItem
+                    let xattrsEmpty = iconItem.map { volume.supportedXattrNames(for: $0).isEmpty } ?? false
+                    continuation.resume(returning: (
+                        iconItem?.isVolumeIcon == true,
+                        name?.string,
+                        xattrsEmpty,
+                        error != nil
+                    ))
+                }
+            }
+        XCTAssertFalse(hasLookupError)
+        XCTAssertEqual(lookedUpName, MTPVolume.volumeIconFileName)
+        XCTAssertTrue(isIconItem)
+        XCTAssertTrue(iconXattrsEmpty)
     }
 
     func testWriteIsRejectedWithEROFS() async throws {
@@ -113,8 +162,11 @@ final class MTPVolumeTests: XCTestCase {
         return outcome
     }
 
-    private func makeVolume(backend: FakeMTPBackend) -> MTPVolume {
-        MTPVolume(descriptor: Self.descriptor, backend: backend)
+    private func makeVolume(
+        backend: FakeMTPBackend,
+        volumeIconData: Data? = nil
+    ) -> MTPVolume {
+        MTPVolume(descriptor: Self.descriptor, backend: backend, volumeIconData: volumeIconData)
     }
 
     private static let descriptor = MTPDeviceDescriptor(

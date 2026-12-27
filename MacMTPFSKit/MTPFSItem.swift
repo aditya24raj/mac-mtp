@@ -4,6 +4,7 @@ import Foundation
 final class MTPFSItem: FSItem, @unchecked Sendable {
     enum Payload: Sendable {
         case root
+        case volumeIcon
         case item(MTPItem)
     }
 
@@ -22,10 +23,17 @@ final class MTPFSItem: FSItem, @unchecked Sendable {
         return item
     }
 
+    var isVolumeIcon: Bool {
+        if case .volumeIcon = lock.withLock({ storedPayload }) { return true }
+        return false
+    }
+
     var isDirectory: Bool {
         switch lock.withLock({ storedPayload }) {
         case .root:
             true
+        case .volumeIcon:
+            false
         case .item(let item):
             item.kind.isContainer
         }
@@ -38,11 +46,13 @@ final class MTPFSItem: FSItem, @unchecked Sendable {
 
 final class MTPFSItemTable: @unchecked Sendable {
     private let lock = NSLock()
-    private var nextIdentifier: UInt64 = 3
+    /// 2 is `.rootDirectory`, 3 is reserved for the virtual `.VolumeIcon.icns`.
+    private var nextIdentifier: UInt64 = 4
     private var identifiersByMTPID: [MTPItemID: FSItem.Identifier] = [:]
     private var itemsByMTPID: [MTPItemID: MTPFSItem] = [:]
 
     let root = MTPFSItem(identifier: .rootDirectory, payload: .root)
+    let volumeIcon = MTPFSItem(identifier: FSItem.Identifier(rawValue: 3)!, payload: .volumeIcon)
 
     func item(for model: MTPItem) -> MTPFSItem {
         lock.withLock {
@@ -75,7 +85,7 @@ final class MTPFSItemTable: @unchecked Sendable {
         lock.withLock {
             identifiersByMTPID.removeAll()
             itemsByMTPID.removeAll()
-            nextIdentifier = 3
+            nextIdentifier = 4
         }
     }
 

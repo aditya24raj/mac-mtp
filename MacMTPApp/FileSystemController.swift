@@ -1,7 +1,6 @@
 import AppKit
 import Combine
 import Darwin
-import DiskArbitration
 import FSKit
 import Foundation
 import ServiceManagement
@@ -69,8 +68,10 @@ private struct DeviceLifecycleRecord: Sendable {
     var isConnected: Bool
     var automaticMountEligible = false
     var automaticMountAttempted = false
-    /// What the kernel currently reports, independent of helper progress.
+    /// What the kernel currently reports, independent of mount-call progress.
     var kernelMount: URL?
+    /// Last mount path returned by `FSClient.mountSingleVolume` for this device.
+    var knownMount: URL?
     var pendingOperation: PendingDeviceOperation?
     /// The USB session a dead volume was last cleared for, so a clear that
     /// fails is reported instead of being repeated on every refresh.
@@ -80,7 +81,8 @@ private struct DeviceLifecycleRecord: Sendable {
     var mountState: DeviceMountState {
         switch pendingOperation {
         case .mounting: return .mounting
-        case .unmounting: return .unmounting(kernelMount ?? Self.expectedMount(for: descriptor))
+        case .unmounting:
+            return .unmounting(kernelMount ?? knownMount ?? URL(fileURLWithPath: "/Volumes", isDirectory: true))
         case nil:
             if let kernelMount { return .mounted(kernelMount) }
             if let error { return .failed(error) }
@@ -89,20 +91,20 @@ private struct DeviceLifecycleRecord: Sendable {
     }
 
     var reservesUSB: Bool { kernelMount != nil || pendingOperation != nil }
+}
 
-    private static func expectedMount(for descriptor: MTPDeviceDescriptor) -> URL {
-        try! MTPMountContract.mountPoint(stableID: descriptor.stableID, displayName: descriptor.displayName)
-    }
+private struct MountedMacMTPVolume: Sendable {
+    let mountURL: URL
+    let mountedFrom: String
 }
 
 /// Owns the host side of the FSKit lifecycle.
 ///
-/// macOS 26.5 exposes extension discovery through `FSClient`, but its public
-/// app-facing mount API arrives later. Until that API is available, a narrowly
-/// scoped root launch daemon installed by the signed package prepares the mount
-/// directory and invokes the system mount tool as the authenticated caller.
-/// Mount state itself always comes from the kernel's mounted-volume list, never
-/// from whether a command happened to exit zero.
+/// On macOS 27, `FSClient.shared.mountSingleVolume` mounts a per-device
+/// `FSPathURLResource` directly under `/Volumes/` as a local volume, so Finder
+/// lists the phone under Locations without a privileged helper or carrier disk.
+/// Mount state always comes from the kernel's mounted-volume list, never from
+/// whether a call happened to succeed.
 @MainActor
 final class FileSystemController: ObservableObject {
     @Published private(set) var extensionState: FileSystemExtensionState = .checking
@@ -121,7 +123,6 @@ final class FileSystemController: ObservableObject {
     var onUSBReservationChanged: (([MTPDeviceDescriptor]) -> Void)?
 
     private let workspace: NSWorkspace
-    private let helper: PrivilegedMountHelperClient
     private var cancellables: Set<AnyCancellable> = []
     private var refreshTimer: Timer?
     private var isDiscovering = false
@@ -129,12 +130,8 @@ final class FileSystemController: ObservableObject {
     private var lastUSBReservation: [MTPDeviceDescriptor] = []
     private var usbSessions = USBMountSessions()
 
-    init(
-        workspace: NSWorkspace = .shared,
-        helper: PrivilegedMountHelperClient = PrivilegedMountHelperClient()
-    ) {
+    init(workspace: NSWorkspace = .shared) {
         self.workspace = workspace
-        self.helper = helper
 
         let center = workspace.notificationCenter
         center.publisher(for: NSWorkspace.didMountNotification)
@@ -229,34 +226,38 @@ final class FileSystemController: ObservableObject {
 
         Task {
             do {
-                try await helper.mount(
-                    stableID: device.stableID,
-                    displayName: device.displayName
+                let markerURL = try Self.pathResourceURL(for: device.stableID)
+                let resource = FSPathURLResource(url: markerURL, writable: false)
+                let mountedURL = try await Self.mountSingleVolume(
+                    resource: resource,
+                    bundleID: MTPMountContract.extensionBundleIdentifier,
+                    options: []
                 )
+                AppLog.mount.info(
+                    "FSClient mounted \(device.stableID, privacy: .public) at \(mountedURL.path, privacy: .public)"
+                )
+                deviceRecords[device.stableID]?.knownMount = mountedURL.standardizedFileURL
                 deviceRecords[device.stableID]?.pendingOperation = nil
                 refreshMountStates()
-                // A cable can be removed while the helper is still mounting.
+                // A cable can be removed while FSKit is still mounting.
                 // Refresh has already started teardown in that case; do not
                 // turn the intentional absence into a mount failure.
                 guard deviceRecords[device.stableID]?.isConnected == true else { return }
-                guard let mountURL = deviceRecords[device.stableID]?.kernelMount else {
-                    throw PrivilegedMountHelperError.operationFailed(
-                        "macOS did not report the new volume."
+                guard deviceRecords[device.stableID]?.kernelMount != nil else {
+                    throw NSError(
+                        domain: NSPOSIXErrorDomain,
+                        code: Int(ENOENT),
+                        userInfo: [NSLocalizedDescriptionKey: "macOS did not report the new volume."]
                     )
                 }
-                nudgeDiskArbitration(for: mountURL)
             } catch {
+                AppLog.mount.error(
+                    "FSClient mount failed for \(device.stableID, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                )
                 deviceRecords[device.stableID]?.pendingOperation = nil
                 refreshMountStates()
                 if deviceRecords[device.stableID]?.isConnected != true { return }
-                if let mountURL = deviceRecords[device.stableID]?.kernelMount {
-                    // The mount landed even though its wrapper reported a
-                    // late error; keep the kernel-observed truth.
-                    deviceRecords[device.stableID]?.error = error.localizedDescription
-                    nudgeDiskArbitration(for: mountURL)
-                } else {
-                    deviceRecords[device.stableID]?.error = error.localizedDescription
-                }
+                deviceRecords[device.stableID]?.error = error.localizedDescription
                 publishUSBReservation()
             }
         }
@@ -269,7 +270,8 @@ final class FileSystemController: ObservableObject {
 
     private func unmountIfNeeded(_ device: MTPDeviceDescriptor, thenRemount: Bool = false) {
         guard var record = deviceRecords[device.stableID],
-              record.kernelMount != nil, record.pendingOperation == nil else { return }
+              let mountURL = record.kernelMount,
+              record.pendingOperation == nil else { return }
         record.pendingOperation = .unmounting
         record.error = nil
         deviceRecords[device.stableID] = record
@@ -277,24 +279,82 @@ final class FileSystemController: ObservableObject {
 
         Task {
             do {
-                try await helper.unmount(
-                    stableID: device.stableID,
-                    displayName: device.displayName
+                try await Self.unmountVolume(at: mountURL)
+                AppLog.mount.info(
+                    "Unmounted \(device.stableID, privacy: .public) from \(mountURL.path, privacy: .public)"
                 )
                 deviceRecords[device.stableID]?.pendingOperation = nil
+                deviceRecords[device.stableID]?.knownMount = nil
                 refreshMountStates()
                 if thenRemount {
                     deviceRecords[device.stableID]?.automaticMountAttempted = false
                     reconcileAutomaticMounts()
                 }
             } catch {
-                // A failed helper call must reveal whether the kernel mount is
-                // still present. Periodic refreshes preserve `.unmounting` to
-                // prevent duplicates, but this operation has now finished.
+                AppLog.mount.error(
+                    "Unmount failed for \(device.stableID, privacy: .public) at \(mountURL.path, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                )
                 deviceRecords[device.stableID]?.pendingOperation = nil
                 refreshMountStates(reconcileDevices: false)
                 deviceRecords[device.stableID]?.error = error.localizedDescription
                 publishUSBReservation()
+            }
+        }
+    }
+
+    private static func pathResourceURL(for stableID: String) throws -> URL {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let directory = caches
+            .appendingPathComponent(MTPMountContract.appBundleIdentifier, isDirectory: true)
+            .appendingPathComponent("devices", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let fileURL = try MTPMountContract.pathResourceURL(for: stableID, in: directory)
+        if !FileManager.default.fileExists(atPath: fileURL.path) {
+            FileManager.default.createFile(atPath: fileURL.path, contents: Data())
+        }
+        return fileURL
+    }
+
+    private static func mountSingleVolume(
+        resource: FSResource,
+        bundleID: String,
+        options: [String]
+    ) async throws -> URL {
+        try await withCheckedThrowingContinuation { continuation in
+            FSClient.shared.mountSingleVolume(
+                resource: resource,
+                bundleID: bundleID,
+                options: options
+            ) { url, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else if let url {
+                    continuation.resume(returning: url)
+                } else {
+                    continuation.resume(
+                        throwing: NSError(
+                            domain: NSPOSIXErrorDomain,
+                            code: Int(EIO),
+                            userInfo: [
+                                NSLocalizedDescriptionKey:
+                                    "macOS did not return a mount path for the volume."
+                            ]
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private static func unmountVolume(at mountURL: URL) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            FileManager.default.unmountVolume(at: mountURL, options: [.withoutUI]) { error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume()
+                }
             }
         }
     }
@@ -318,38 +378,8 @@ final class FileSystemController: ObservableObject {
         }
     }
 
-    /// The mount helper mounts through `mount(8)` directly (see
-    /// `MacMTPMountHelper`), bypassing `diskutil`'s own mount path. Without a
-    /// nudge, DiskArbitration never notices the new volume on its own, so it
-    /// never gets a desktop icon or a Computer sidebar entry until something
-    /// happens to resolve the mount path. Asking DiskArbitration to describe the
-    /// volume forces that resolution without asking Finder to activate or open a
-    /// window.
-    private func nudgeDiskArbitration(for mountURL: URL) {
-        guard let session = DASessionCreate(kCFAllocatorDefault) else {
-            AppLog.mount.error("Could not create a DiskArbitration session.")
-            return
-        }
-        guard let disk = DADiskCreateFromVolumePath(kCFAllocatorDefault, session, mountURL as CFURL)
-        else {
-            AppLog.mount.error(
-                "DiskArbitration could not resolve \(mountURL.path, privacy: .public)."
-            )
-            return
-        }
-        guard DADiskCopyDescription(disk) != nil else {
-            AppLog.mount.error(
-                "DiskArbitration returned no description for \(mountURL.path, privacy: .public)."
-            )
-            return
-        }
-    }
-
     func openFileSystemExtensionSettings() {
-        // macOS 27 can open the File System Extensions pane directly. Earlier
-        // versions, or a failed attempt, get the enclosing Login Items &
-        // Extensions pane.
-        if #available(macOS 27.0, *), FSClient.shared.openFileSystemExtensionsSettings() {
+        if FSClient.shared.openFileSystemExtensionsSettings() {
             return
         }
         SMAppService.openSystemSettingsLoginItems()
@@ -371,36 +401,42 @@ final class FileSystemController: ObservableObject {
     }
 
     private func refreshMountStates(reconcileDevices: Bool = true) {
-        // FileManager's mounted-volume list can briefly retain an FSKit volume
-        // after umount(8) has completed. Read the kernel mount table directly
-        // so an app-initiated unmount is reflected immediately and USB access
-        // is released for discovery again.
         var mountBuffer: UnsafeMutablePointer<statfs>?
         let mountCount = getmntinfo(&mountBuffer, MNT_NOWAIT)
-        let mounted: Set<URL>
+        let mounted: [MountedMacMTPVolume]
         if mountCount > 0, let mountBuffer {
-            mounted = Set((0..<Int(mountCount)).map { index in
-                URL(
-                    fileURLWithPath: Self.fileSystemString(mountBuffer[index].f_mntonname),
-                    isDirectory: true
-                ).standardizedFileURL
-            })
+            mounted = (0..<Int(mountCount)).compactMap { index in
+                let entry = mountBuffer[index]
+                let fsType = Self.fileSystemString(entry.f_fstypename)
+                guard fsType == MTPMountContract.fileSystemShortName else { return nil }
+                return MountedMacMTPVolume(
+                    mountURL: URL(
+                        fileURLWithPath: Self.fileSystemString(entry.f_mntonname),
+                        isDirectory: true
+                    ).standardizedFileURL,
+                    mountedFrom: Self.fileSystemString(entry.f_mntfromname)
+                )
+            }
         } else {
             mounted = []
         }
 
         for id in Array(deviceRecords.keys) {
             guard var record = deviceRecords[id] else { continue }
-            let expected = Self.mountPoint(for: record.descriptor).standardizedFileURL
-            if let actual = mounted.first(where: { $0.standardizedFileURL == expected }) {
-                record.kernelMount = actual
+            let matched = Self.matchingMount(for: record, in: mounted)
+            if let matched {
+                record.kernelMount = matched.mountURL
+                record.knownMount = matched.mountURL
                 if record.pendingOperation == .mounting {
                     record.pendingOperation = nil
                     record.error = nil
                 }
             } else {
                 record.kernelMount = nil
-                if record.pendingOperation == nil { usbSessions.record(nil, for: id) }
+                if record.pendingOperation == nil {
+                    record.knownMount = nil
+                    usbSessions.record(nil, for: id)
+                }
             }
             deviceRecords[id] = record
         }
@@ -409,6 +445,21 @@ final class FileSystemController: ObservableObject {
             replaceDeadMounts()
         }
         publishUSBReservation()
+    }
+
+    private static func matchingMount(
+        for record: DeviceLifecycleRecord,
+        in mounted: [MountedMacMTPVolume]
+    ) -> MountedMacMTPVolume? {
+        let stableID = record.descriptor.stableID
+        if let bySource = mounted.first(where: { $0.mountedFrom.contains(stableID) }) {
+            return bySource
+        }
+        if let knownMount = record.knownMount,
+           let byKnownPath = mounted.first(where: { $0.mountURL == knownMount }) {
+            return byKnownPath
+        }
+        return nil
     }
 
     private func reconcileAutomaticMounts() {
@@ -472,10 +523,5 @@ final class FileSystemController: ObservableObject {
         guard reserved != lastUSBReservation else { return }
         lastUSBReservation = reserved
         onUSBReservationChanged?(reserved)
-    }
-
-    static func mountPoint(for device: MTPDeviceDescriptor) -> URL {
-        // Discovery already supplies a non-empty model/manufacturer fallback.
-        try! MTPMountContract.mountPoint(stableID: device.stableID, displayName: device.displayName)
     }
 }

@@ -22,7 +22,7 @@
 		BA0000000000000000000041 /* LaunchAtLoginController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000041 /* LaunchAtLoginController.swift */; };
 		BA0000000000000000000042 /* FileSystemController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000042 /* FileSystemController.swift */; };
 		BA0000000000000000000043 /* FSKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F10000000000000000000006 /* FSKit.framework */; };
-		BA0000000000000000000044 /* PrivilegedMountHelperClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000044 /* PrivilegedMountHelperClient.swift */; };
+		BE0000000000000000000073 /* VolumeIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = R10000000000000000000010 /* VolumeIcon.icns */; };
 		BE0000000000000000000005 /* FSKitLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000005 /* FSKitLog.swift */; };
 		BE0000000000000000000006 /* MTPItemID.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000011 /* MTPItemID.swift */; };
 		BE0000000000000000000007 /* MTPItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000012 /* MTPItem.swift */; };
@@ -142,7 +142,6 @@
 		A10000000000000000000040 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A10000000000000000000041 /* LaunchAtLoginController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchAtLoginController.swift; sourceTree = "<group>"; };
 		A10000000000000000000042 /* FileSystemController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileSystemController.swift; sourceTree = "<group>"; };
-		A10000000000000000000044 /* PrivilegedMountHelperClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivilegedMountHelperClient.swift; sourceTree = "<group>"; };
 		C10000000000000000000001 /* Shared.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Shared.xcconfig; sourceTree = "<group>"; };
 		C10000000000000000000002 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		C10000000000000000000003 /* NativeDependencies.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = NativeDependencies.xcconfig; sourceTree = "<group>"; };
@@ -178,6 +177,7 @@
 		R10000000000000000000007 /* MTPDevicePresenceMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDevicePresenceMonitor.swift; sourceTree = "<group>"; };
 		R10000000000000000000008 /* MTPFSUtilities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPFSUtilities.swift; sourceTree = "<group>"; };
 		R10000000000000000000009 /* MTPMountTable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPMountTable.swift; sourceTree = "<group>"; };
+		R10000000000000000000010 /* VolumeIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = VolumeIcon.icns; sourceTree = "<group>"; };
 		S10000000000000000000002 /* MTPDeviceDescriptor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceDescriptor.swift; sourceTree = "<group>"; };
 		S10000000000000000000003 /* MTPDeviceRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPDeviceRegistry.swift; sourceTree = "<group>"; };
 		S10000000000000000000004 /* MTPMountContract.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MTPMountContract.swift; sourceTree = "<group>"; };
@@ -259,7 +259,6 @@
 			children = (
 				A10000000000000000000001 /* MacMTPApp.swift */,
 				A10000000000000000000042 /* FileSystemController.swift */,
-				A10000000000000000000044 /* PrivilegedMountHelperClient.swift */,
 				A10000000000000000000008 /* AppDelegate.swift */,
 				A10000000000000000000041 /* LaunchAtLoginController.swift */,
 				A10000000000000000000030 /* AppLog.swift */,
@@ -378,6 +377,7 @@
 				E10000000000000000000005 /* FSKitLog.swift */,
 				R10000000000000000000005 /* Info.plist */,
 				R10000000000000000000006 /* MacMTPFSKit.entitlements */,
+				R10000000000000000000010 /* VolumeIcon.icns */,
 			);
 			path = MacMTPFSKit;
 			sourceTree = "<group>";
@@ -498,6 +498,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BE0000000000000000000073 /* VolumeIcon.icns in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -518,7 +519,6 @@
 				BS0000000000000000000004 /* MTPDeviceDescriptor.swift in Sources */,
 				BS0000000000000000000010 /* MTPMountContract.swift in Sources */,
 				BA0000000000000000000042 /* FileSystemController.swift in Sources */,
-				BA0000000000000000000044 /* PrivilegedMountHelperClient.swift in Sources */,
 				BS0000000000000000000007 /* MTPDeviceRegistry.swift in Sources */,
 				BA0000000000000000000001 /* MacMTPApp.swift in Sources */,
 				BA0000000000000000000008 /* AppDelegate.swift in Sources */,
@@ -620,7 +620,7 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = 8YM8HDJD93;
-				ENABLE_APP_SANDBOX = YES;
+				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MacMTPApp/Info.plist;
@@ -645,7 +645,7 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = 8YM8HDJD93;
-				ENABLE_APP_SANDBOX = YES;
+				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MacMTPApp/Info.plist;
@@ -678,7 +678,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../../../Frameworks",
 				);
-				MACOSX_DEPLOYMENT_TARGET = 26.4;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_ID_PREFIX).mac-mtp.fskit";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -704,7 +704,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../../../Frameworks",
 				);
-				MACOSX_DEPLOYMENT_TARGET = 26.4;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_ID_PREFIX).mac-mtp.fskit";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;

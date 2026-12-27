@@ -1,6 +1,6 @@
 # mac-mtp
 
-A read-only Android MTP filesystem for macOS 26.4+ using FSKit.
+A read-only Android MTP filesystem for macOS 27+ using FSKit.
 
 ```text
 Finder → MacMTPFSKit → MTPBackend → LibMTPBackend → MTPDeviceSession → libmtp/libusb → Android
@@ -56,6 +56,9 @@ xcodebuild -project MacMTP.xcodeproj -scheme MacMTP \
   -derivedDataPath .build/dd CODE_SIGNING_ALLOWED=NO test
 ```
 
-Live mounting needs an Apple Development profile containing the FSKit module
-entitlement, the extension enabled in System Settings, and an unlocked phone in
-File Transfer mode.
+Live mounting requires macOS 27+, provisioning profiles carrying
+`com.apple.developer.fskit.mount` (app) and `com.apple.developer.fskit.fsmodule`
+(extension), the extension enabled in System Settings, and an unlocked phone in
+File Transfer mode. The host app runs with Hardened Runtime (unsandboxed so
+`FileManager.unmountVolume` is permitted by DiskArbitration); the FSKit
+extension runs in the App Sandbox.

@@ -8,10 +8,22 @@ protocol MTPDevicePresenceMonitoring: AnyObject, Sendable {
 }
 
 final class MTPVolume: FSVolume, FSVolume.Operations,
-    FSVolume.OpenCloseOperations, FSVolume.ReadWriteOperations, @unchecked Sendable
+    FSVolume.OpenCloseOperations, FSVolume.ReadWriteOperations,
+    FSVolume.XattrOperations, @unchecked Sendable
 {
+    static let volumeIconFileName = ".VolumeIcon.icns"
+    static let finderInfoXattrName = "com.apple.FinderInfo"
+    /// 32-byte FinderInfo with `kHasCustomIcon` (0x0400, big-endian at offset 8)
+    /// so Finder reads `.VolumeIcon.icns` at the volume root.
+    static let customIconFinderInfo: Data = {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        bytes[8] = 0x04
+        return Data(bytes)
+    }()
+
     private let descriptor: MTPDeviceDescriptor
     private let backend: any MTPReadOnlyBackend
+    private let volumeIconData: Data?
     private let itemTable = MTPFSItemTable()
     private let operationLock = NSLock()
     private var operations: [UUID: Task<Void, Never>] = [:]
@@ -21,6 +33,7 @@ final class MTPVolume: FSVolume, FSVolume.Operations,
     init(
         descriptor: MTPDeviceDescriptor,
         backend: any MTPReadOnlyBackend,
+        volumeIconData: Data? = MTPVolume.loadBundledVolumeIcon(),
         presenceMonitorFactory: ((
             MTPDeviceDescriptor,
             @escaping @Sendable () -> Void
@@ -29,6 +42,7 @@ final class MTPVolume: FSVolume, FSVolume.Operations,
     ) {
         self.descriptor = descriptor
         self.backend = backend
+        self.volumeIconData = volumeIconData.flatMap { $0.isEmpty ? nil : $0 }
         super.init(
             volumeID: FSVolume.Identifier(uuid: MTPVolumeIdentity.make(for: descriptor.stableID)),
             volumeName: FSFileName(string: descriptor.displayName)
@@ -41,6 +55,14 @@ final class MTPVolume: FSVolume, FSVolume.Operations,
             presenceMonitor = monitor
             monitor.start()
         }
+    }
+
+    private static func loadBundledVolumeIcon() -> Data? {
+        guard let url = Bundle(for: MTPVolume.self).url(
+            forResource: "VolumeIcon",
+            withExtension: "icns"
+        ) else { return nil }
+        return try? Data(contentsOf: url)
     }
 
     func invalidate() {
@@ -66,8 +88,9 @@ final class MTPVolume: FSVolume, FSVolume.Operations,
     var maximumNameLength: Int { 255 }
     var restrictsOwnershipChanges: Bool { true }
     var truncatesLongNames: Bool { false }
-    var maximumXattrSizeInBits: Int { 0 }
+    var maximumXattrSizeInBits: Int { volumeIconData == nil ? 0 : 16 }
     var maximumFileSizeInBits: Int { 64 }
+    var xattrOperationsInhibited: Bool { volumeIconData == nil }
 
     var requestedMountOptions: FSVolume.MountOptions = .readOnly
 
@@ -150,6 +173,12 @@ final class MTPVolume: FSVolume, FSVolume.Operations,
         }
         guard let directory = directory as? MTPFSItem, directory.isDirectory else {
             reply(nil, nil, MTPFSError.posix(.ENOTDIR))
+            return
+        }
+        if directory.identifier == .rootDirectory,
+           volumeIconData != nil,
+           name.string == Self.volumeIconFileName {
+            reply(itemTable.volumeIcon, FSFileName(string: Self.volumeIconFileName), nil)
             return
         }
         submit { [self] in
@@ -248,10 +277,12 @@ final class MTPVolume: FSVolume, FSVolume.Operations,
             return
         }
         let includesDots = requestedAttributes == nil
+        let includesVolumeIcon = directory.identifier == .rootDirectory && volumeIconData != nil
         submit { [self] in
             do {
                 let children = try await self.children(of: directory)
                 try Task.checkCancellation()
+                let totalEntries = children.count + (includesVolumeIcon ? 1 : 0)
                 let currentVerifier = Self.verifier(for: children)
                 guard verifier == .initial || verifier == currentVerifier else {
                     reply(currentVerifier, MTPFSError.posix(.ESTALE))
@@ -262,14 +293,14 @@ final class MTPVolume: FSVolume, FSVolume.Operations,
                 guard let startingIndex = Self.directoryIndex(
                     cookie: indexFromCookie,
                     prefixCount: prefixCount,
-                    childCount: children.count
+                    childCount: totalEntries
                 ) else {
                     reply(.initial, MTPFSError.posix(.EINVAL))
                     return
                 }
                 var index = startingIndex
 
-                while index < prefixCount + children.count {
+                while index < prefixCount + totalEntries {
                     try Task.checkCancellation()
                     let packed: Bool
                     if includesDots && index < 2 {
@@ -281,7 +312,7 @@ final class MTPVolume: FSVolume, FSVolume.Operations,
                             nextCookie: FSDirectoryCookie(rawValue: UInt64(index + 1)),
                             attributes: nil
                         )
-                    } else {
+                    } else if index - prefixCount < children.count {
                         let model = children[index - prefixCount]
                         let node = self.itemTable.item(for: model)
                         packed = packer.packEntry(
@@ -290,6 +321,15 @@ final class MTPVolume: FSVolume, FSVolume.Operations,
                             itemID: node.identifier,
                             nextCookie: FSDirectoryCookie(rawValue: UInt64(index + 1)),
                             attributes: includesDots ? nil : self.attributes(for: node)
+                        )
+                    } else {
+                        let icon = self.itemTable.volumeIcon
+                        packed = packer.packEntry(
+                            name: FSFileName(string: Self.volumeIconFileName),
+                            itemType: .file,
+                            itemID: icon.identifier,
+                            nextCookie: FSDirectoryCookie(rawValue: UInt64(index + 1)),
+                            attributes: includesDots ? nil : self.attributes(for: icon)
                         )
                     }
                     guard packed else { break }
@@ -352,9 +392,25 @@ final class MTPVolume: FSVolume, FSVolume.Operations,
             reply(0, MTPFSError.posix(.ENXIO))
             return
         }
-        guard let item = item as? MTPFSItem, let model = item.model,
-              model.kind == .file, offset >= 0, length >= 0, length <= buffer.length
-        else {
+        guard let item = item as? MTPFSItem, offset >= 0, length >= 0, length <= buffer.length else {
+            reply(0, MTPFSError.posix(.EINVAL))
+            return
+        }
+        if item.isVolumeIcon, let iconData = volumeIconData {
+            let start = Int(offset)
+            guard start < iconData.count, length > 0 else {
+                reply(0, nil)
+                return
+            }
+            let end = min(iconData.count, start + length)
+            let slice = iconData[start..<end]
+            _ = buffer.withUnsafeMutableBytes { destination in
+                slice.copyBytes(to: destination.bindMemory(to: UInt8.self))
+            }
+            reply(slice.count, nil)
+            return
+        }
+        guard let model = item.model, model.kind == .file else {
             reply(0, MTPFSError.posix(.EINVAL))
             return
         }
@@ -373,6 +429,57 @@ final class MTPVolume: FSVolume, FSVolume.Operations,
                 reply(0, MTPFSError.bridge(error))
             }
         }
+    }
+
+    // MARK: - Limited extended attributes (volume root custom icon)
+
+    func supportedXattrNames(for item: FSItem) -> [FSFileName] {
+        guard volumeIconData != nil,
+              let item = item as? MTPFSItem,
+              item.identifier == .rootDirectory
+        else { return [] }
+        return [FSFileName(string: Self.finderInfoXattrName)]
+    }
+
+    func getXattr(
+        named name: FSFileName,
+        of item: FSItem,
+        replyHandler reply: @escaping (Data?, (any Error)?) -> Void
+    ) {
+        guard isActive else {
+            reply(nil, MTPFSError.posix(.ENXIO))
+            return
+        }
+        guard volumeIconData != nil,
+              let item = item as? MTPFSItem,
+              item.identifier == .rootDirectory,
+              name.string == Self.finderInfoXattrName
+        else {
+            reply(nil, MTPFSError.posix(.ENOATTR))
+            return
+        }
+        reply(Self.customIconFinderInfo, nil)
+    }
+
+    func setXattr(
+        named name: FSFileName,
+        to value: Data?,
+        on item: FSItem,
+        policy: FSVolume.SetXattrPolicy,
+        replyHandler reply: @escaping ((any Error)?) -> Void
+    ) {
+        reply(MTPFSError.posix(.EROFS))
+    }
+
+    func listXattrs(
+        of item: FSItem,
+        replyHandler reply: @escaping ([FSFileName]?, (any Error)?) -> Void
+    ) {
+        guard isActive else {
+            reply(nil, MTPFSError.posix(.ENXIO))
+            return
+        }
+        reply(supportedXattrNames(for: item), nil)
     }
 
     func readData(from item: MTPItem, offset: UInt64, length: Int) async throws -> Data {
@@ -470,6 +577,24 @@ final class MTPVolume: FSVolume, FSVolume.Operations,
 
     private func attributes(for item: MTPFSItem) -> FSItem.Attributes {
         let result = FSItem.Attributes()
+        if item.isVolumeIcon {
+            result.type = .file
+            result.mode = UInt32(S_IFREG | 0o444)
+            result.linkCount = 1
+            result.flags = UInt32(UF_HIDDEN)
+            result.size = UInt64(volumeIconData?.count ?? 0)
+            result.allocSize = result.size
+            result.fileID = item.identifier
+            result.parentID = .rootDirectory
+            let zero = timespec(tv_sec: 0, tv_nsec: 0)
+            result.modifyTime = zero
+            result.changeTime = zero
+            result.accessTime = zero
+            result.birthTime = zero
+            result.supportsLimitedXAttrs = false
+            result.inhibitKernelOffloadedIO = true
+            return result
+        }
         let isDirectory = item.isDirectory
         result.type = isDirectory ? .directory : .file
         result.mode = UInt32(isDirectory ? S_IFDIR | 0o555 : S_IFREG | 0o444)
@@ -485,7 +610,7 @@ final class MTPVolume: FSVolume, FSVolume.Operations,
         result.changeTime = time
         result.accessTime = time
         result.birthTime = time
-        result.supportsLimitedXAttrs = false
+        result.supportsLimitedXAttrs = item.identifier == .rootDirectory && volumeIconData != nil
         result.inhibitKernelOffloadedIO = true
         return result
     }

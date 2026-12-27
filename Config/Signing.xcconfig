@@ -1,4 +1,4 @@
 // Replace these values for a development- or distribution-signed build.
 // The ad-hoc DMG workflow does not require a development team.
 DEVELOPMENT_TEAM =
-PRODUCT_BUNDLE_ID_PREFIX = com.example
+PRODUCT_BUNDLE_ID_PREFIX = io.github.aditya24raj

@@ -88,23 +88,10 @@ final class MTPFileSystem: FSUnaryFileSystem, FSUnaryFileSystemOperations, @unch
         containerStatus = mounts.isEmpty ? .notReady(status: POSIXError(empty)) : .ready
     }
 
-    // Only recognize our tagged carrier images, never arbitrary attached disks.
     private func deviceSelector(for resource: FSResource) throws -> String {
-        let selector: String
-        if let url = resource as? FSGenericURLResource,
-           url.url.scheme?.lowercased() == "macmtp", let host = url.url.host {
-            selector = host
-        } else if let disk = resource as? FSBlockDeviceResource {
-            var bytes = [UInt8](repeating: 0, count: 4096)
-            let count = try bytes.withUnsafeMutableBytes {
-                try disk.read(into: $0, startingAt: 0, length: $0.count)
-            }
-            guard count == bytes.count else { throw POSIXError(.EINVAL) }
-            selector = try MTPMountContract.stableID(fromCarrierHeader: Data(bytes))
-        } else {
-            throw POSIXError(.EINVAL)
-        }
-        guard MTPMountContract.validate(stableID: selector) else {
+        guard let path = resource as? FSPathURLResource,
+              let selector = MTPMountContract.stableID(fromPathURL: path.url)
+        else {
             throw POSIXError(.EINVAL)
         }
         return selector
@@ -115,12 +102,9 @@ final class MTPFileSystem: FSUnaryFileSystem, FSUnaryFileSystemOperations, @unch
         options: FSTaskOptions,
         replyHandler reply: @escaping @Sendable ((any Error)?) -> Void
     ) {
-        // Identify the mount by the resource it was loaded from. Re-deriving
-        // the selector reads the carrier image, and by unload time that image
-        // can already be detached — which is exactly the moment when tearing
-        // down some other phone's volume would be hardest to notice. The
-        // re-derived selector is only a fallback for a resource this process
-        // did not load through `loadResource`.
+        // Identify the mount by the resource it was loaded from first, falling
+        // back to the selector encoded in the path URL only if this process did
+        // not record the resource in `loadResource`.
         let volume = mounts.removeVolume(loadedFrom: resource)
             ?? (try? deviceSelector(for: resource)).flatMap { mounts.removeVolume(for: $0) }
         volume?.invalidate()

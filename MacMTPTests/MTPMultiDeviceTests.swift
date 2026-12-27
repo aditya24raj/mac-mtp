@@ -61,14 +61,15 @@ final class MTPMultiDeviceTests: XCTestCase {
         XCTAssertEqual(result, [refreshed])
     }
 
-    func testSameNameMountsUseDistinctStablePathsEvenWithCommonIDPrefix() throws {
+    func testSameNameDevicesUseDistinctStablePathResourcesEvenWithCommonIDPrefix() throws {
+        let dir = URL(fileURLWithPath: "/tmp/devices", isDirectory: true)
         let firstID = "mtp-0123456789abcdef"
         let secondID = "mtp-0123456789abcdee"
-        let first = try MTPMountContract.mountPoint(stableID: firstID, displayName: "Pixel")
-        let second = try MTPMountContract.mountPoint(stableID: secondID, displayName: "Pixel")
+        let first = try MTPMountContract.pathResourceURL(for: firstID, in: dir)
+        let second = try MTPMountContract.pathResourceURL(for: secondID, in: dir)
         XCTAssertNotEqual(first, second)
-        XCTAssertEqual(first, try MTPMountContract.mountPoint(stableID: firstID, displayName: "Pixel"))
-        XCTAssertThrowsError(try MTPMountContract.mountPoint(stableID: "../phone", displayName: "Pixel"))
+        XCTAssertEqual(first, try MTPMountContract.pathResourceURL(for: firstID, in: dir))
+        XCTAssertThrowsError(try MTPMountContract.pathResourceURL(for: "../phone", in: dir))
     }
 
     func testSeriallessPhonesOnSameBusHaveDifferentIdentities() {
