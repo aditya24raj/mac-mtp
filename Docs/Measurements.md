@@ -45,8 +45,8 @@ Measured on a Pixel 6a against `DCIM`, five entries, with
   looks like: the retry pass recovers both and the folder is complete. One round
   trip per failed handle is what keeps an ordinary hiccup off the screen.
 
-The distinction is `MTPListingCoverage`, and only `complete` earns a durable
-snapshot flush.
+The distinction is `MTPListingCoverage`, and only `complete` satisfies the
+freshness shortcut on subsequent enumerations.
 
 ## <a id="first-access-after-attach"></a>The first folder read after attaching costs several times the rest
 
@@ -77,37 +77,28 @@ each group. This ordering remains in complete FSKit listings. It originated
 with File Provider first-paint measurements; the former chunking rationale is
 retained in the archive and does not imply batched FSKit enumeration.
 
-## <a id="metadata-snapshot-shape"></a>The snapshot stores only what an identifier cannot supply
+## <a id="metadata-snapshot-shape"></a>Disk metadata snapshots were removed
 
-`storageID`, `parentID` and `name` are all recoverable from the item's
-identifier, and the parent was a second full path string on every record, so
-storing them again roughly doubled both the file and the decode that blocks a
-cold open. Measured on a 9,034-item snapshot: 1,929 KB against 891 KB, and the
-decode-and-index that runs in the extension's initializer fell by about a
-quarter. The keys are single letters because they repeat once per item.
+The former File Provider adapter persisted item metadata to JSON on disk so a
+relaunched process could answer cold `item(for:)` requests. Under FSKit, both
+`lookupItem` and `enumerateDirectory` go through `MTPFolderCache` (in-memory)
+or USB, so the disk snapshot avoided no USB work while adding cold-mount decode
+latency (~73 ms JSON decode and ~273 ms total `loadResource` → `activateVolume`
+overhead on a 19,157-item Pixel 9a snapshot; see `Docs/CleanupValidation.md`).
+`MTPMetadataCache` is now in-memory only.
+
+Historical snapshot-shape measurement (before removal): storing only fields the
+identifier cannot supply shrunk a 9,034-item snapshot from 1,929 KB to 891 KB
+and cut its decode-and-index time by about a quarter.
 
 ## <a id="identifier-parsing"></a>Identifier parsing, and one fast path that stayed
 
-The wire form of an identifier is parsed once per item while the durable
-snapshot is decoded, which is the first thing the extension does when macOS
-builds it for a folder someone just opened.
-
-A hand-rolled UTF-8 hex parser and a character-by-character percent codec used
-to live here. Measured in a standalone release harness over a 20,000-item
-snapshot of camera-folder paths: parsing the identifiers alone went from 54 ms
-to 29 ms, while decoding and indexing the whole snapshot went from 160 ms to
-127 ms — JSONDecoder dominates the path either way. Both were replaced with
-plain Swift, which measured as a wash in a standalone benchmark at both `-Onone`
-and `-O`.
-
-One fast path did stay, because removing it was **not** a wash: `encode` bails
-out before touching `replacingOccurrences`, which bridges through NSString
-whether or not it finds anything. Without that bail-out, writing a 20,000-item
-snapshot in a debug build cost about 300 ms more.
-
-Beware when measuring this: `ReadPerformanceTests.testFullSnapshotDecodeIsTheFixedCostOfACodeOpen`
-builds and *writes* its snapshot in setup, so an encode regression shows up in
-that test's wall-clock duration as though it were a decode regression.
+`MTPItemID` keeps plain-Swift UTF-8 hex parsing for the storage prefix and a
+fast UTF-8 scan in `encode`/`decode` that bails out before bridging through
+`NSString` (`replacingOccurrences`) when a component contains neither `%` nor
+`/`. Historical standalone measurements over 20,000 camera-folder identifiers
+(from when identifiers were serialized to disk snapshots) showed UTF-8 bail-out
+avoiding ~300 ms of debug-build bridging overhead.
 
 ## <a id="libmtp-handle"></a>The libmtp handle is never released
 
@@ -134,10 +125,8 @@ handle-derived identifiers cannot promise.
 Measured on a Pixel 6a: from a fresh session that listed only the storage root,
 requesting metadata, a thumbnail, or content for a photo in `DCIM/Camera` fails
 on all three, and listing that folder fails too; walking the storage root, then
-`DCIM`, then `Camera` makes every one of them succeed. The durable metadata
-snapshot is what makes this reachable, since it answers lookups without touching
-USB and so lets FSKit ask to open a file whose folder this process never
-listed — exactly what happens after a reconnect or an extension relaunch.
+`DCIM`, then `Camera` makes every one of them succeed. That is why handle
+resolution walks down from the storage root through `MTPFolderCache`.
 
 ## <a id="shared-folder-reads"></a>Overlapping enumerations share one read
 

@@ -124,9 +124,96 @@ Validation passed:
 
 The rebuilt installer has not been reinstalled or published by this step.
 
-## Deferred
+## Two phones together — 2026-12-26
 
-Disk metadata persistence is unchanged. Before removing it, compare cold startup
-and root/nested-folder browsing with and without snapshots on the same device,
-separating the first access after attachment from subsequent reads. Historical
-numbers in Measurements are provenance, not a fresh cache-removal comparison.
+A Pixel 6a and a Pixel 9a were mounted at the same time by the installed build
+of `77015b6`, each on its own USB controller. All reads bypassed the Mac's file
+cache where macOS allowed it (`F_NOCACHE`).
+
+| Check | Pixel 6a | Pixel 9a |
+|---|---|---|
+| Large-file read alone | 21.5 MB/s | 19.3 MB/s |
+| Same, both phones reading | 22.5 MB/s | 20.9 MB/s |
+| Unread range, both phones reading | 22.2 MB/s | 20.0 MB/s |
+| 4 KB read from a new file, idle (median) | 14 ms | 51 ms |
+| Same, other phone streaming (median) | 40 ms | 51 ms |
+
+- Folder listings worked on both; the largest was 1,568 items on the Pixel 9a.
+- Large ranges and 15 small files per phone hashed the same when read together
+  and one phone at a time. There were no read errors.
+- The 6a's slower small reads while the 9a streamed are one run of 12 files and
+  were not investigated.
+- Each volume was served by its own `MacMTPFSKit` process, not one shared
+  process. A third, older process was still running with no volume device open.
+- `diskutil unmount` of the 9a was refused, and both volumes stayed mounted.
+
+Not covered: unmounting or unplugging one phone while the other is reading,
+and two phones sharing one hub.
+
+## Unmount, extension processes, and disk metadata persistence — 2026-12-27
+
+Investigated the 2026-12-26 findings on macOS 27.0.1 (build 26A434) with the
+Pixel 6a connected on the installed build of `77015b6`.
+
+### Extension process lifecycle
+
+- `fskitd` spawns one `MacMTPFSKit` process per mounted `FSUnaryFileSystem`
+  volume (each with a random instance UUID) and terminates it via RunningBoard
+  when the volume unmounts.
+- `fskitd` separately keeps one resident probe process with sentinel UUID
+  `00000000-0000-0000-0000-000000000001` that handles `probeResource` without
+  opening any volume device. That was the third, idle process observed on
+  2026-12-26.
+- Because `MTPFileSystem` does not conform to
+  `FSManageableResourceMaintenanceOperations`, `diskarbitrationd`'s initial
+  `checkResource` probe fails with `NSPOSIXErrorDomain` code 45 (`ENOTSUP`)
+  after loading the carrier in a temporary extension process. The mount helper
+  then falls back to `/sbin/mount -F -t macmtp -o rdonly`, which spawns the
+  active volume process.
+
+### Unmount refusal (`diskutil unmount`)
+
+- `diskutil unmount` reproduced immediately before and after browsing
+  (`Volume Mac MTP on disk6 failed to unmount`, exit 1).
+- `diskutil info disk6` reported `File System: None` and `storagekitd`
+  classified the carrier as `kSKDiskTypeUninitalized`, rejecting
+  `SKUnmountOperation` with `com.apple.StorageKit` code 119 without invoking
+  `diskarbitrationd` or `umount(8)`.
+- Direct `umount(8)` and `FileManager.default.unmountVolume(at:options:)` both
+  succeeded immediately before and after browsing `DCIM/Camera`, and `fskitd`
+  terminated the volume's `MacMTPFSKit` process cleanly.
+
+### Disk metadata persistence comparison
+
+Alternating fresh mounts on the Pixel 6a (one warmup mount first to separate
+first-access-after-attach and populate the real 6a snapshot), plus two mounts
+with a copy of the Pixel 9a's 19,157-item (2.37 MB) snapshot:
+
+| Condition | Decoded items | Snapshot decode | `loadResource` → `activateVolume` | Root | Storage (18) | `DCIM` (1) | `DCIM/Camera` cold (222) | `DCIM/Camera` warm | First 4 KB read |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Warmup (first access) | 826 | 4 ms | 88.0 ms | 1.2 ms | 55.6 ms | 26.7 ms | 627.2 ms | 5.8 ms | 122.7 ms |
+| With 6a snapshot (n=3, median) | 830 | 3 ms | 67.0 ms | 1.5 ms | 41.4 ms | 9.8 ms | 263.9 ms | 6.1 ms | 114.9 ms |
+| No snapshot (n=3, median) | 0 | 0 ms | 57.0 ms | 1.5 ms | 47.3 ms | 9.8 ms | 265.5 ms | 6.5 ms | 121.2 ms |
+| With 19k snapshot (n=2, median) | 19,157 | 73 ms | 330.0 ms | 0.9 ms | 42.8 ms | 9.7 ms | 195.8 ms | 2.8 ms | 90.0 ms |
+
+Under FSKit, `lookupItem` and `enumerateDirectory` always resolve through
+`MTPFolderCache` (in-memory) or USB rather than reading the disk snapshot, so
+the snapshot avoided zero USB transactions while adding ~273 ms to cold mount
+startup on a 19k-item phone plus background JSON rewrites. Disk persistence has
+been removed from `MTPMetadataCache`, keeping only the bounded in-memory cache.
+
+### macOS 27 app-facing mount API check
+
+- macOS 27 (`MacOSX27.3.sdk`) adds
+  `FSClient.shared.mountSingleVolume(resource:bundleID:options:completionHandler:)`
+  (`FSKIT_API_AVAILABILITY_V3`, macOS 27.0+), which accepts an
+  `FSGenericURLResource` (such as `macmtp://<stableID>`) and mounts under
+  `/Volumes/` without a root helper or raw carrier image.
+- It requires the `com.apple.developer.fskit.mount` entitlement (`FSKit Mounter`
+  capability), which Xcode's portal metadata marks as public, self-service
+  (`distributionApprovalRequired: false`), and valid for Development, Ad Hoc,
+  Developer ID, and Mac App Store. Calling it without the entitlement returns
+  `EPERM` (`Client is missing 'com.apple.developer.fskit.mount' entitlement`).
+- Adopting it to retire `MacMTPMountHelper` requires raising the minimum macOS
+  target from 26.4 to 27.0 (or keeping the helper as a 26.4–26.x fallback) and
+  verifying sandboxed unmounting via `FileManager.unmountVolume` / Finder Eject.

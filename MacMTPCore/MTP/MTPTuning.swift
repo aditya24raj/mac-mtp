@@ -8,6 +8,6 @@ enum MTPTuning {
     static let listingFreshnessWindow: TimeInterval = 60
     static let handleTrustWindow: Duration = .seconds(1)
     static let folderOperationsPerWaitingRead = 8
-    static let metadataSnapshotItems = 20_000
+    static let metadataCacheItems = 20_000
 }
 

@@ -16,7 +16,7 @@ final class LibMTPBackend: MTPReadOnlyBackend, @unchecked Sendable {
     let session: MTPDeviceSession
     private let storageIDs: Set<UInt32>
 
-    init(device: MTPDeviceDescriptor, metadataSnapshotURL: URL) {
+    init(device: MTPDeviceDescriptor) {
         session = MTPDeviceSession(device: device)
         storageIDs = Set(device.storages.map(\.id))
         cache = MTPMetadataCache(
@@ -25,8 +25,7 @@ final class LibMTPBackend: MTPReadOnlyBackend, @unchecked Sendable {
                     storageID: $0.id,
                     name: $0.name
                 )
-            },
-            snapshotURL: metadataSnapshotURL
+            }
         )
     }
 
@@ -48,10 +47,7 @@ final class LibMTPBackend: MTPReadOnlyBackend, @unchecked Sendable {
         let snapshot = try await listing(of: itemID, refresh: true)
         switch snapshot.coverage {
         case .complete:
-            // Finishing a folder is the point where losing this metadata would
-            // cost a later process a fresh traversal of that part of the
-            // device. Only a complete read earns that.
-            cache.flush()
+            break
         case .undescribedObjects(let count):
             Self.logger.notice(
                 "Serving \(itemID) without \(count) object(s) no metadata read could describe"

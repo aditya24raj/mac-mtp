@@ -102,9 +102,9 @@ final class ReadOnlyBackendTests: XCTestCase {
         XCTAssertEqual(coverage, .undescribedObjects(2))
         XCTAssertTrue(coverage.isEnumerable)
         XCTAssertFalse(coverage.isComplete)
-        // Not complete is what keeps such a generation out of the durable
-        // snapshot and out of the freshness shortcut, so the next enumeration
-        // goes back to the device rather than repeating this one.
+        // Not complete is what keeps such a generation out of the freshness
+        // shortcut, so the next enumeration goes back to the device rather than
+        // repeating this one.
         XCTAssertFalse(
             MTPDirectoryListing(items: [], handlesByName: [:], coverage: coverage).isComplete
         )

@@ -14,8 +14,7 @@ import Foundation
 /// as a per-session cache resolved by walking down from the storage root.
 ///
 /// The wire form is `storage:0001000a` or `path:0001000a/DCIM/Camera/IMG.jpg`,
-/// with `%` and `/` percent-escaped inside each component. The durable metadata
-/// snapshot stores the same representation.
+/// with `%` and `/` percent-escaped inside each component.
 struct MTPItemID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
     enum Kind: String, Codable, Sendable {
         case storage
@@ -65,10 +64,6 @@ struct MTPItemID: RawRepresentable, Codable, Hashable, Sendable, CustomStringCon
 
     /// Parses the eight-hex-digit storage prefix. `UInt32(_:radix:)` accepts
     /// only ASCII digits, so nothing else has to be rejected by hand.
-    ///
-    /// Counted over UTF-8 rather than characters: this runs once per item while
-    /// the durable snapshot is decoded, and grapheme-breaking a string that is
-    /// eight hex digits or nothing is pure overhead.
     private static func storageID(from text: Substring) -> UInt32? {
         guard text.utf8.count == 8 else { return nil }
         return UInt32(text, radix: 16)
@@ -104,11 +99,7 @@ struct MTPItemID: RawRepresentable, Codable, Hashable, Sendable, CustomStringCon
 
     // A filename cannot contain "/", but it can contain "%", so the escape
     // character itself is escaped first for the encoding to round-trip.
-    //
-    // The bail-out is not decoration: this runs once per path component every
-    // time the durable snapshot is written, and `replacingOccurrences` bridges
-    // through NSString whether or not it finds anything. Scanning UTF-8 for the
-    // two bytes that matter is what keeps a 20,000-item write cheap.
+    // Checking UTF-8 avoids bridging through NSString on ordinary filenames.
     private static func encode(_ component: String) -> String {
         guard component.utf8.contains(where: {
             $0 == UInt8(ascii: "%") || $0 == UInt8(ascii: "/")
@@ -123,8 +114,6 @@ struct MTPItemID: RawRepresentable, Codable, Hashable, Sendable, CustomStringCon
     /// Reverses `encode`, or returns `nil` for a truncated or non-hex escape.
     /// Guessing at a malformed identifier would name a different object.
     private static func decode(_ component: Substring) -> String? {
-        // Scanned over UTF-8 for the same reason `storageID(from:)` is, and
-        // because almost no filename contains an escape at all.
         guard component.utf8.contains(UInt8(ascii: "%")) else { return String(component) }
         var decoded = ""
         var rest = component

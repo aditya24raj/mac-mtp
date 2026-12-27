@@ -36,8 +36,9 @@ adapter itself was deleted.
   batching does not belong in this adapter.
 - A folder read that never reached every object the device reported is refused,
   not served short. See `MTPListingCoverage`.
-- One extension process serves every mounted device, so per-device state lives
-  in `MTPMountTable` rather than in a single slot.
+- On macOS 27, `fskitd` runs one `MacMTPFSKit` process per mounted volume (plus
+  one resident probe instance), and `MTPMountTable` still keys per-device state
+  by selector so multiple resources could also share one process safely.
 
 The reasoning behind backend tuning is in `Docs/Measurements.md`.
 

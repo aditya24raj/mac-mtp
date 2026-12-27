@@ -2,13 +2,11 @@ import Foundation
 
 /// The volumes this extension process has loaded, keyed by device.
 ///
-/// One `MTPFileSystem` serves every resource the system hands this process, so
-/// a second phone mounts through the same object as the first. Holding that
-/// state in a single slot let the second load overwrite the first: the first
-/// volume kept running with nothing able to reach it, and either resource's
-/// unload tore down whichever device happened to be current. A table is that
-/// state done properly, and it is kept out of `MTPFileSystem` so its lifecycle
-/// can be exercised without a phone attached.
+/// On macOS 27 `fskitd` typically spawns a separate `MacMTPFSKit` process per
+/// mounted `FSUnaryFileSystem` volume, but every resource handed to one process
+/// still arrives at this `MTPFileSystem` instance. Keying state by selector in a
+/// table keeps per-device mounts isolated if multiple resources share a process,
+/// and keeps the lifecycle testable without a phone attached.
 final class MTPMountTable: @unchecked Sendable {
     private struct Entry {
         let volume: MTPVolume

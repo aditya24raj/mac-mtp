@@ -36,8 +36,8 @@ is being read.
 The extension implements activation, lookup, complete directory enumeration,
 attributes, open/close, and ranged reads. It reports read-only mount options
 and rejects create, write, remove, rename, linking, and attribute mutation.
-Directory metadata is cached in memory and persisted without file contents;
-stale listings are refreshed before FSKit returns them.
+Directory metadata is cached in memory without file contents; stale listings
+are refreshed before FSKit returns them.
 
 ## Requirements
 
@@ -110,11 +110,14 @@ because the macOS 26.5 `mount` frontend always constructs a block-device FSKit
 resource for its `special` argument; it doesn't construct a generic URL
 resource. Its partitionless media declaration lets Disk Arbitration offer the
 carrier to Mac MTP's strict header probe and publish a successful mount to
-Finder. Unmount from the app, Finder, Disk Utility, or:
+Finder. Unmount from the app, Finder, or:
 
 ```sh
-diskutil unmount '/Volumes/Mac MTP - Pixel (DEVICE-ID)'
+umount '/Volumes/Mac MTP - Pixel (DEVICE-ID)'
 ```
+
+(`diskutil unmount` is refused by StorageKit with error 119 because the
+fallback `mount -F` path leaves the raw carrier classified as uninitialized.)
 
 The helper first requests a normal unmount. If macOS reports `Resource busy`
 after FSKit has retained kernel-only vnode references, it retries that read-only
