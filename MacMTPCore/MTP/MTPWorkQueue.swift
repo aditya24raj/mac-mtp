@@ -5,7 +5,7 @@ import Foundation
 ///
 /// A copy keeps many reads queued, and in arrival order a folder waited behind
 /// all of them. Nothing running is interrupted: priority only decides what
-/// starts next. See Docs/Measurements.md#usb-serialization.
+/// starts next.
 final class MTPWorkQueue: @unchecked Sendable {
     enum Lane: Sendable {
         /// Listings, connection and handle bookkeeping.

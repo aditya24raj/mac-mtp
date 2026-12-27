@@ -5,10 +5,6 @@ import Foundation
 /// Listings already keep the current folder's children in `MTPFolderCache`,
 /// while this table serves item lookups by identifier (such as `readContents`)
 /// and bounds memory on large phones while always retaining storage roots.
-///
-/// Disk persistence was removed after live Pixel 6a measurements showed no
-/// browsing speedup and a cold-start decode penalty on large phones; see
-/// `Docs/CleanupValidation.md`.
 final class MTPMetadataCache: @unchecked Sendable {
     private let maximumItems: Int
     private let itemsAfterEviction: Int

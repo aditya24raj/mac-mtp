@@ -64,7 +64,6 @@ extension MTPItem {
     /// it displays for itself. What it decides is which items land in the first
     /// packed batch, and that is the part someone waits on — so hidden entries, which
     /// cluster at the start of a name sort, go last.
-    /// See Docs/Measurements.md#hidden-entries-sort-last.
     static func precedesInFolderListing(_ lhs: MTPItem, _ rhs: MTPItem) -> Bool {
         if lhs.isHiddenInFinder != rhs.isHiddenInFinder {
             return rhs.isHiddenInFinder

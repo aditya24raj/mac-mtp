@@ -12,7 +12,7 @@ import Foundation
 /// The libmtp handle is opened once per device and deliberately never released:
 /// releasing and reopening inside one process yields a handle that accepts
 /// commands and fails every request. A failed operation therefore never closes
-/// it. See Docs/Measurements.md#libmtp-handle.
+/// it.
 final class MTPDeviceSession: @unchecked Sendable {
     private static let usbQueue = MTPWorkQueue(label: "dev.mac-mtp.usb")
     private static let initializeLibMTP: Void = LIBMTP_Init()

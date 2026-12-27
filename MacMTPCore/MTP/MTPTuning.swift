@@ -1,6 +1,6 @@
 import Foundation
 
-/// Measured read-only backend tuning. See Docs/Measurements.md for provenance.
+/// Read-only backend tuning constants.
 enum MTPTuning {
     static let bulkFolderThreshold = 8
     static let bulkMissingToleranceFloor = 100
