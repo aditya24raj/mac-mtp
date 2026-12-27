@@ -2,6 +2,8 @@
 
 A native, read-only FSKit filesystem for browsing Android MTP devices in Finder on macOS 27+.
 
+https://github.com/user-attachments/assets/d7dbf474-00a1-4634-9382-22794d045b63
+
 ## Install
 
 1. Download `MacMTP.dmg` from [GitHub Releases](https://github.com/aditya24raj/mac-mtp/releases/latest) (macOS 27+, Apple silicon).
